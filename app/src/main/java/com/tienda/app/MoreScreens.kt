@@ -2,6 +2,7 @@
 
 package com.tienda.app
 
+import android.content.Intent
 import android.graphics.Paint
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -37,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -56,6 +59,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 
 // =====================  MENÚ "MÁS"  =====================
 
@@ -64,7 +68,34 @@ fun MoreScreen() {
     val ctx = LocalContext.current
     var sub by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmImport by remember { mutableStateOf<android.net.Uri?>(null) }
+    var shareDialog by remember { mutableStateOf(false) }
+    var pendingType by remember { mutableStateOf<String?>(null) }
     BackHandler(enabled = sub != null) { sub = null }
+
+    val zipImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val t = Transfer.inspect(ctx, uri)
+            if (t == null) toast(ctx, "El archivo no es un ZIP de datos válido") else pendingType = t
+        }
+    }
+
+    fun sendZip(catalogOnly: Boolean) {
+        val file = Transfer.createZip(ctx, catalogOnly)
+        if (file == null) {
+            toast(ctx, "No se pudo crear el ZIP")
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".fileprovider", file)
+            val send = Intent(Intent.ACTION_SEND)
+            send.type = "application/zip"
+            send.putExtra(Intent.EXTRA_STREAM, uri)
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            ctx.startActivity(Intent.createChooser(send, "Enviar datos"))
+        } catch (e: Exception) {
+            toast(ctx, "No se pudo abrir el menú de compartir")
+        }
+    }
 
     val exporter = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/octet-stream")
@@ -89,6 +120,18 @@ fun MoreScreen() {
         ) {
             MenuCard("Calculadora de precios", "Porcentaje de ganancia y precio sugerido") { sub = "precios" }
             MenuCard("Gráficos", "Cómo vienen las ventas, ganancias y unidades") { sub = "graficos" }
+            Spacer(Modifier.height(6.dp))
+            SectionTitle("Compartir con otra persona")
+            Text(
+                "Armás un ZIP con tus datos y fotos, se lo mandás (WhatsApp, Drive, etc.) " +
+                    "y la otra persona lo importa en su app.",
+                color = C.Muted,
+                fontSize = 14.sp
+            )
+            MenuCard("Enviar mis datos (ZIP)", "Elegís si mandás todo o solo el catálogo") { shareDialog = true }
+            MenuCard("Recibir datos (ZIP)", "Importar el ZIP que te mandó otra persona") {
+                zipImporter.launch(arrayOf("*/*"))
+            }
             Spacer(Modifier.height(6.dp))
             SectionTitle("Copias de seguridad")
             Text(
@@ -117,6 +160,56 @@ fun MoreScreen() {
             confirmImport = null
             if (ok) AppState.bump()
             toast(ctx, if (ok) "Datos restaurados" else "El archivo no es una copia válida")
+        }
+    }
+
+    if (shareDialog) {
+        AlertDialog(
+            onDismissRequest = { shareDialog = false },
+            containerColor = C.Card,
+            title = { Text("¿Qué querés enviar?", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BigButton("Todo", Modifier.fillMaxWidth()) {
+                        shareDialog = false
+                        sendZip(false)
+                    }
+                    Text(
+                        "Productos, ventas, deudas y fotos. Para pasar tus datos a otro celular tuyo.",
+                        color = C.Muted,
+                        fontSize = 13.sp
+                    )
+                    BigButton("Solo catálogo", Modifier.fillMaxWidth(), color = C.AccentDark) {
+                        shareDialog = false
+                        sendZip(true)
+                    }
+                    Text(
+                        "Productos, precios y fotos. Sin ventas ni deudas: ideal para compartir con otra persona.",
+                        color = C.Muted,
+                        fontSize = 13.sp
+                    )
+                }
+            },
+            confirmButton = {},
+            dismissButton = { TextButton(onClick = { shareDialog = false }) { Text("Cancelar", fontSize = 16.sp) } }
+        )
+    }
+
+    pendingType?.let { type ->
+        val full = type == "completo"
+        Confirm(
+            title = if (full) "Importar todos los datos" else "Importar catálogo",
+            text = if (full)
+                "Esto REEMPLAZA todos tus datos actuales (productos, ventas y deudas) por los del ZIP. ¿Seguro?"
+            else
+                "Se agregan los productos nuevos y se actualizan precios, categoría, variantes y foto de los que ya tenés (se comparan por nombre). Tu stock, ventas y deudas no se tocan. Los productos nuevos entran con stock 0.",
+            confirmLabel = "Importar",
+            onNo = { pendingType = null }
+        ) {
+            val msg = Transfer.applyImport(ctx, type)
+            pendingType = null
+            if (msg != null) AppState.bump()
+            toast(ctx, msg ?: "No se pudo importar el ZIP")
         }
     }
 }

@@ -452,7 +452,7 @@ class Store private constructor(private val appCtx: Context) :
 
     // ---------------- COPIAS DE SEGURIDAD ----------------
 
-    private fun checkpoint() {
+    fun checkpoint() {
         try {
             writableDatabase.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { it.moveToFirst() }
         } catch (e: Exception) {
@@ -472,6 +472,21 @@ class Store private constructor(private val appCtx: Context) :
         if (src.exists()) src.copyTo(File(dir, "tienda_backup_$month.db"), overwrite = true)
         setConfig("last_backup_date", dayStr(0))
         return true
+    }
+
+    /** Después de importar un ZIP: apunta cada imagen a la carpeta local de esta app. */
+    fun relinkImages(imagesDir: File) {
+        for (p in products()) {
+            val path = p.imagePath ?: continue
+            val local = File(imagesDir, File(path).name)
+            val newPath: String? = if (local.exists()) local.absolutePath else null
+            if (newPath != path) {
+                writableDatabase.execSQL(
+                    "UPDATE products SET image_path = ? WHERE id = ?",
+                    arrayOf<Any?>(newPath, p.id)
+                )
+            }
+        }
     }
 
     fun exportTo(uri: Uri): Boolean {
@@ -503,6 +518,34 @@ class Store private constructor(private val appCtx: Context) :
                 }
             }
             i = Store(app)
+        }
+
+        /** Reemplaza toda la base por la de un archivo ya copiado en el teléfono. */
+        fun replaceWith(ctx: Context, src: File): Boolean {
+            val app = ctx.applicationContext
+            try {
+                val check = SQLiteDatabase.openDatabase(src.path, null, SQLiteDatabase.OPEN_READONLY)
+                var ok = false
+                try {
+                    check.rawQuery("SELECT name FROM sqlite_master WHERE name='products'", null)
+                        .use { ok = it.moveToFirst() }
+                } finally {
+                    check.close()
+                }
+                if (!ok) return false
+                i.close()
+                val dbFile = app.getDatabasePath(DB_NAME)
+                File(dbFile.path + "-wal").delete()
+                File(dbFile.path + "-shm").delete()
+                File(dbFile.path + "-journal").delete()
+                src.copyTo(dbFile, overwrite = true)
+                i = Store(app)
+                i.writableDatabase
+                return true
+            } catch (e: Exception) {
+                try { i.writableDatabase } catch (e2: Exception) { }
+                return false
+            }
         }
 
         /** Reemplaza toda la base por la del archivo elegido. */
