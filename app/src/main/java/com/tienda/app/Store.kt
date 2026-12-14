@@ -1,0 +1,543 @@
+package com.tienda.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import android.net.Uri
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+data class Product(
+    val id: Long,
+    val code: String,
+    val name: String,
+    val category: String,
+    val variants: List<String>,
+    val imagePath: String?,
+    val purchase: Long,
+    val sale: Long,
+    val stock: Int
+)
+
+data class LineItem(
+    val productId: Long?,
+    val name: String,
+    val qty: Int,
+    val unitPrice: Long,
+    val unitCost: Long
+) {
+    val subtotal: Long get() = qty * unitPrice
+}
+
+data class Sale(
+    val id: Long,
+    val datetime: String,
+    val total: Long,
+    val profit: Long,
+    val source: String,
+    val payment: String
+)
+
+data class Debt(
+    val id: Long,
+    val datetime: String,
+    val debtor: String,
+    val total: Long,
+    val paid: Long,
+    val status: String
+) {
+    val remaining: Long get() = total - paid
+}
+
+data class DayPoint(val day: String, val value: Long)
+
+private fun Cursor.s(n: String): String = getString(getColumnIndexOrThrow(n)) ?: ""
+private fun Cursor.l(n: String): Long = getLong(getColumnIndexOrThrow(n))
+private fun Cursor.sn(n: String): String? {
+    val i = getColumnIndexOrThrow(n)
+    return if (isNull(i)) null else getString(i)
+}
+
+fun nowStr(): String = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+
+fun dayStr(offsetDays: Int): String {
+    val c = Calendar.getInstance()
+    c.add(Calendar.DAY_OF_YEAR, offsetDays)
+    return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(c.time)
+}
+
+class Store private constructor(private val appCtx: Context) :
+    SQLiteOpenHelper(appCtx, DB_NAME, null, 1) {
+
+    override fun onConfigure(db: SQLiteDatabase) {
+        db.setForeignKeyConstraintsEnabled(true)
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {}
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+
+    override fun onOpen(db: SQLiteDatabase) {
+        if (!db.isReadOnly) ensureSchema(db)
+    }
+
+    private fun ensureSchema(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                code TEXT UNIQUE NOT NULL,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'Sueltos',
+                variant_options TEXT NOT NULL DEFAULT '',
+                image_path TEXT,
+                purchase_price INTEGER NOT NULL DEFAULT 0,
+                sale_price INTEGER NOT NULL DEFAULT 0,
+                stock INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS sales (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                datetime TEXT NOT NULL,
+                total INTEGER NOT NULL DEFAULT 0,
+                profit INTEGER NOT NULL DEFAULT 0,
+                source TEXT NOT NULL DEFAULT 'venta',
+                payment_method TEXT NOT NULL DEFAULT 'efectivo')"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS sale_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sale_id INTEGER NOT NULL,
+                product_id INTEGER,
+                product_name TEXT NOT NULL,
+                quantity INTEGER NOT NULL,
+                unit_price INTEGER NOT NULL,
+                unit_cost INTEGER NOT NULL DEFAULT 0,
+                subtotal INTEGER NOT NULL,
+                FOREIGN KEY (sale_id) REFERENCES sales (id) ON DELETE CASCADE)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS debts (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                datetime TEXT NOT NULL,
+                debtor_name TEXT NOT NULL,
+                total INTEGER NOT NULL DEFAULT 0,
+                paid_amount INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pendiente')"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS debt_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                debt_id INTEGER NOT NULL,
+                product_id INTEGER,
+                product_name TEXT NOT NULL,
+                quantity INTEGER NOT NULL,
+                unit_price INTEGER NOT NULL,
+                unit_cost INTEGER NOT NULL DEFAULT 0,
+                subtotal INTEGER NOT NULL,
+                FOREIGN KEY (debt_id) REFERENCES debts (id) ON DELETE CASCADE)"""
+        )
+        db.execSQL("CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)")
+        addColumnIfMissing(db, "products", "category", "TEXT NOT NULL DEFAULT 'Sueltos'")
+        addColumnIfMissing(db, "products", "variant_options", "TEXT NOT NULL DEFAULT ''")
+        addColumnIfMissing(db, "sales", "payment_method", "TEXT NOT NULL DEFAULT 'efectivo'")
+    }
+
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, col: String, def: String) {
+        var found = false
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(1) == col) found = true
+            }
+        }
+        if (!found) db.execSQL("ALTER TABLE $table ADD COLUMN $col $def")
+    }
+
+    private fun <T> query(sql: String, args: Array<String>? = null, map: (Cursor) -> T): List<T> {
+        val out = ArrayList<T>()
+        readableDatabase.rawQuery(sql, args).use { c ->
+            while (c.moveToNext()) out.add(map(c))
+        }
+        return out
+    }
+
+    // ---------------- CONFIG ----------------
+
+    fun getConfig(key: String): String? =
+        query("SELECT value FROM config WHERE key=?", arrayOf(key)) { it.sn("value") }.firstOrNull()
+
+    fun setConfig(key: String, value: String) {
+        val cv = ContentValues()
+        cv.put("key", key)
+        cv.put("value", value)
+        writableDatabase.insertWithOnConflict("config", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    // ---------------- PRODUCTOS ----------------
+
+    private fun Cursor.toProduct() = Product(
+        id = l("id"),
+        code = s("code"),
+        name = s("name"),
+        category = s("category"),
+        variants = s("variant_options").split(",").map { it.trim() }.filter { it.isNotEmpty() },
+        imagePath = sn("image_path"),
+        purchase = l("purchase_price"),
+        sale = l("sale_price"),
+        stock = l("stock").toInt()
+    )
+
+    fun products(): List<Product> =
+        query("SELECT * FROM products ORDER BY name COLLATE NOCASE ASC") { it.toProduct() }
+
+    private fun nextCode(): String {
+        var n = 1L
+        readableDatabase.rawQuery("SELECT MAX(CAST(code AS INTEGER)) FROM products", null).use { c ->
+            if (c.moveToFirst()) n = c.getLong(0) + 1
+        }
+        return n.toString().padStart(4, '0')
+    }
+
+    private fun productValues(
+        name: String, category: String, image: String?, purchase: Long,
+        sale: Long, stock: Int, variants: List<String>
+    ): ContentValues {
+        val cv = ContentValues()
+        cv.put("name", name)
+        cv.put("category", category)
+        cv.put("variant_options", variants.joinToString(", "))
+        cv.put("image_path", image)
+        cv.put("purchase_price", purchase)
+        cv.put("sale_price", sale)
+        cv.put("stock", stock)
+        return cv
+    }
+
+    fun addProduct(
+        name: String, category: String, image: String?, purchase: Long,
+        sale: Long, stock: Int, variants: List<String>
+    ) {
+        val cv = productValues(name, category, image, purchase, sale, stock, variants)
+        cv.put("code", nextCode())
+        cv.put("created_at", nowStr())
+        writableDatabase.insertOrThrow("products", null, cv)
+    }
+
+    fun updateProduct(
+        id: Long, name: String, category: String, image: String?, purchase: Long,
+        sale: Long, stock: Int, variants: List<String>
+    ) {
+        val cv = productValues(name, category, image, purchase, sale, stock, variants)
+        writableDatabase.update("products", cv, "id=?", arrayOf(id.toString()))
+    }
+
+    fun deleteProduct(id: Long) {
+        writableDatabase.delete("products", "id=?", arrayOf(id.toString()))
+    }
+
+    fun averageMarkup(): Double? {
+        val r = query("SELECT purchase_price, sale_price FROM products WHERE purchase_price > 0") {
+            (it.l("sale_price") - it.l("purchase_price")).toDouble() / it.l("purchase_price") * 100.0
+        }
+        return if (r.isEmpty()) null else r.average()
+    }
+
+    /** % que se usa para sugerir precios: el manual si existe, si no el promedio, si no 30. */
+    fun suggestedMarkup(): Double =
+        getConfig("custom_markup_percent")?.replace(',', '.')?.toDoubleOrNull()
+            ?: averageMarkup()
+            ?: 30.0
+
+    // ---------------- VENTAS ----------------
+
+    private fun insertItems(db: SQLiteDatabase, table: String, fk: String, parentId: Long, items: List<LineItem>) {
+        for (li in items) {
+            val cv = ContentValues()
+            cv.put(fk, parentId)
+            cv.put("product_id", li.productId)
+            cv.put("product_name", li.name)
+            cv.put("quantity", li.qty)
+            cv.put("unit_price", li.unitPrice)
+            cv.put("unit_cost", li.unitCost)
+            cv.put("subtotal", li.subtotal)
+            db.insertOrThrow(table, null, cv)
+            if (li.productId != null) {
+                db.execSQL(
+                    "UPDATE products SET stock = stock - ? WHERE id = ?",
+                    arrayOf<Any?>(li.qty, li.productId)
+                )
+            }
+        }
+    }
+
+    fun registerSale(items: List<LineItem>, source: String = "venta", payment: String = "efectivo"): Long {
+        val db = writableDatabase
+        val total = items.sumOf { it.subtotal }
+        val profit = items.sumOf { it.qty * (it.unitPrice - it.unitCost) }
+        var id = -1L
+        db.beginTransaction()
+        try {
+            val cv = ContentValues()
+            cv.put("datetime", nowStr())
+            cv.put("total", total)
+            cv.put("profit", profit)
+            cv.put("source", source)
+            cv.put("payment_method", payment)
+            id = db.insertOrThrow("sales", null, cv)
+            insertItems(db, "sale_items", "sale_id", id, items)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return id
+    }
+
+    fun deleteSale(saleId: Long) {
+        val db = writableDatabase
+        val items = saleItems(saleId)
+        db.beginTransaction()
+        try {
+            for (li in items) {
+                if (li.productId != null) {
+                    db.execSQL(
+                        "UPDATE products SET stock = stock + ? WHERE id = ?",
+                        arrayOf<Any?>(li.qty, li.productId)
+                    )
+                }
+            }
+            db.delete("sale_items", "sale_id=?", arrayOf(saleId.toString()))
+            db.delete("sales", "id=?", arrayOf(saleId.toString()))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    private fun Cursor.toSale() = Sale(
+        id = l("id"), datetime = s("datetime"), total = l("total"),
+        profit = l("profit"), source = s("source"), payment = s("payment_method")
+    )
+
+    private fun Cursor.toLine(): LineItem {
+        val pi = getColumnIndexOrThrow("product_id")
+        return LineItem(
+            productId = if (isNull(pi)) null else getLong(pi),
+            name = s("product_name"),
+            qty = l("quantity").toInt(),
+            unitPrice = l("unit_price"),
+            unitCost = l("unit_cost")
+        )
+    }
+
+    fun sales(fromDay: String?): List<Sale> =
+        if (fromDay == null) {
+            query("SELECT * FROM sales ORDER BY datetime DESC") { it.toSale() }
+        } else {
+            query(
+                "SELECT * FROM sales WHERE substr(datetime,1,10) >= ? ORDER BY datetime DESC",
+                arrayOf(fromDay)
+            ) { it.toSale() }
+        }
+
+    fun saleItems(saleId: Long): List<LineItem> =
+        query("SELECT * FROM sale_items WHERE sale_id=?", arrayOf(saleId.toString())) { it.toLine() }
+
+    fun daily(from: String?, to: String?, product: String?, metric: String): List<DayPoint> {
+        val expr = when (metric) {
+            "profit" -> "si.quantity*(si.unit_price-si.unit_cost)"
+            "revenue" -> "si.quantity*si.unit_price"
+            else -> "si.quantity"
+        }
+        val where = ArrayList<String>()
+        val args = ArrayList<String>()
+        if (from != null) { where.add("substr(s.datetime,1,10) >= ?"); args.add(from) }
+        if (to != null) { where.add("substr(s.datetime,1,10) <= ?"); args.add(to) }
+        if (product != null) {
+            where.add("(si.product_name = ? OR si.product_name LIKE ?)")
+            args.add(product)
+            args.add("$product (%")
+        }
+        val w = if (where.isEmpty()) "" else "WHERE " + where.joinToString(" AND ")
+        val sql = "SELECT substr(s.datetime,1,10) AS d, SUM($expr) AS v " +
+            "FROM sale_items si JOIN sales s ON s.id = si.sale_id $w GROUP BY d ORDER BY d ASC"
+        return query(sql, args.toTypedArray()) { DayPoint(it.s("d"), it.l("v")) }
+    }
+
+    // ---------------- DEUDORES ----------------
+
+    private fun Cursor.toDebt() = Debt(
+        id = l("id"), datetime = s("datetime"), debtor = s("debtor_name"),
+        total = l("total"), paid = l("paid_amount"), status = s("status")
+    )
+
+    fun addDebt(debtor: String, items: List<LineItem>): Long {
+        val db = writableDatabase
+        val total = items.sumOf { it.subtotal }
+        var id = -1L
+        db.beginTransaction()
+        try {
+            val cv = ContentValues()
+            cv.put("datetime", nowStr())
+            cv.put("debtor_name", debtor)
+            cv.put("total", total)
+            cv.put("paid_amount", 0)
+            cv.put("status", "pendiente")
+            id = db.insertOrThrow("debts", null, cv)
+            insertItems(db, "debt_items", "debt_id", id, items)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return id
+    }
+
+    fun debts(): List<Debt> =
+        query("SELECT * FROM debts WHERE status != 'pagado' ORDER BY datetime DESC") { it.toDebt() }
+
+    fun debtorNames(): List<String> =
+        query("SELECT DISTINCT debtor_name FROM debts WHERE status != 'pagado' ORDER BY debtor_name COLLATE NOCASE") {
+            it.s("debtor_name")
+        }
+
+    fun debtItems(debtId: Long): List<LineItem> =
+        query("SELECT * FROM debt_items WHERE debt_id=?", arrayOf(debtId.toString())) { it.toLine() }
+
+    fun addPayment(debtId: Long, amount: Long) {
+        writableDatabase.execSQL(
+            "UPDATE debts SET paid_amount = paid_amount + ? WHERE id = ?",
+            arrayOf<Any?>(amount, debtId)
+        )
+    }
+
+    fun moveDebtToSales(debtId: Long) {
+        val db = writableDatabase
+        val debt = query("SELECT * FROM debts WHERE id=?", arrayOf(debtId.toString())) { it.toDebt() }
+            .firstOrNull() ?: return
+        val items = debtItems(debtId)
+        val profit = items.sumOf { it.qty * (it.unitPrice - it.unitCost) }
+        db.beginTransaction()
+        try {
+            val cv = ContentValues()
+            cv.put("datetime", debt.datetime)
+            cv.put("total", debt.total)
+            cv.put("profit", profit)
+            cv.put("source", "deudor")
+            cv.put("payment_method", "efectivo")
+            val saleId = db.insertOrThrow("sales", null, cv)
+            for (li in items) {
+                val ic = ContentValues()
+                ic.put("sale_id", saleId)
+                ic.put("product_id", li.productId)
+                ic.put("product_name", li.name)
+                ic.put("quantity", li.qty)
+                ic.put("unit_price", li.unitPrice)
+                ic.put("unit_cost", li.unitCost)
+                ic.put("subtotal", li.subtotal)
+                db.insertOrThrow("sale_items", null, ic)
+            }
+            db.execSQL(
+                "UPDATE debts SET status='pagado', paid_amount=total WHERE id=?",
+                arrayOf<Any?>(debtId)
+            )
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    // ---------------- COPIAS DE SEGURIDAD ----------------
+
+    private fun checkpoint() {
+        try {
+            writableDatabase.rawQuery("PRAGMA wal_checkpoint(FULL)", null).use { it.moveToFirst() }
+        } catch (e: Exception) {
+            // no pasa nada si no hay WAL
+        }
+    }
+
+    /** Copia mensual automática dentro de la app. Devuelve true si hizo una nueva. */
+    fun monthlyBackup(): Boolean {
+        val month = SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
+        val last = getConfig("last_backup_date")
+        if (last != null && last.startsWith(month)) return false
+        checkpoint()
+        val dir = File(appCtx.filesDir, "backups")
+        dir.mkdirs()
+        val src = appCtx.getDatabasePath(DB_NAME)
+        if (src.exists()) src.copyTo(File(dir, "tienda_backup_$month.db"), overwrite = true)
+        setConfig("last_backup_date", dayStr(0))
+        return true
+    }
+
+    fun exportTo(uri: Uri): Boolean {
+        return try {
+            checkpoint()
+            val out = appCtx.contentResolver.openOutputStream(uri) ?: return false
+            out.use { o -> appCtx.getDatabasePath(DB_NAME).inputStream().use { it.copyTo(o) } }
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    companion object {
+        const val DB_NAME = "tienda.db"
+        val CATEGORIES = listOf("Sueltos", "De marca")
+
+        lateinit var i: Store
+
+        fun init(ctx: Context) {
+            val app = ctx.applicationContext
+            val f = app.getDatabasePath(DB_NAME)
+            if (!f.exists()) {
+                try {
+                    f.parentFile?.mkdirs()
+                    app.assets.open(DB_NAME).use { inp -> f.outputStream().use { inp.copyTo(it) } }
+                } catch (e: Exception) {
+                    // sin datos iniciales: se crea una base vacía
+                }
+            }
+            i = Store(app)
+        }
+
+        /** Reemplaza toda la base por la del archivo elegido. */
+        fun importFrom(ctx: Context, uri: Uri): Boolean {
+            val app = ctx.applicationContext
+            val tmp = File(app.cacheDir, "import.db")
+            try {
+                val inp = app.contentResolver.openInputStream(uri) ?: return false
+                inp.use { a -> tmp.outputStream().use { a.copyTo(it) } }
+                // validar que sea una base de esta app
+                val check = SQLiteDatabase.openDatabase(tmp.path, null, SQLiteDatabase.OPEN_READONLY)
+                var ok = false
+                try {
+                    check.rawQuery("SELECT name FROM sqlite_master WHERE name='products'", null)
+                        .use { ok = it.moveToFirst() }
+                } finally {
+                    check.close()
+                }
+                if (!ok) return false
+
+                i.close()
+                val dbFile = app.getDatabasePath(DB_NAME)
+                File(dbFile.path + "-wal").delete()
+                File(dbFile.path + "-shm").delete()
+                File(dbFile.path + "-journal").delete()
+                tmp.copyTo(dbFile, overwrite = true)
+                i = Store(app)
+                i.writableDatabase
+                return true
+            } catch (e: Exception) {
+                try { i.writableDatabase } catch (e2: Exception) { }
+                return false
+            } finally {
+                tmp.delete()
+            }
+        }
+    }
+}
