@@ -111,12 +111,12 @@ fun ProductCard(p: Product, showStock: Boolean, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = C.Card),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         border = BorderStroke(1.dp, C.Border)
     ) {
         Column {
-            ProductImage(p.imagePath, Modifier.fillMaxWidth().aspectRatio(1.3f))
+            ProductImage(p.imagePath, Modifier.fillMaxWidth().aspectRatio(1f))
             Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
                 Text(
                     p.name,
@@ -148,23 +148,28 @@ fun SellScreen() {
 
     val all = remember(AppState.version) { Store.i.products().filter { it.stock > 0 } }
     val searching = query.isNotBlank()
-    val list = remember(all, query, category) {
-        if (query.isBlank()) {
+    var sort by remember { mutableStateOf(loadSort("sort_sell", SortMode.NAME)) }
+    val list = remember(all, query, category, sort) {
+        val base = if (query.isBlank()) {
             all.filter { it.category == category }
         } else {
             val q = normalize(query.trim())
             all.filter { normalize(it.name).contains(q) }
         }
+        base.applySort(sort)
     }
     val cartHasItems = CartState.items.isNotEmpty()
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            SearchField(
-                value = query,
-                hint = "Buscar producto…",
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp)
-            ) { query = it }
+            Row(
+                Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SearchField(value = query, hint = "Buscar producto…", modifier = Modifier.weight(1f)) { query = it }
+                SortButton("sort_sell", sort, SELL_SORTS) { sort = it }
+            }
 
             if (!searching) {
                 Row(
@@ -364,7 +369,7 @@ fun CartSheet(onDismiss: () -> Unit) {
                     "Carrito",
                     fontSize = 22.sp,
                     fontWeight = FontWeight.Bold,
-                    color = C.AccentDark,
+                    color = C.Title,
                     modifier = Modifier.weight(1f)
                 )
                 TextButton(onClick = {
@@ -446,7 +451,7 @@ fun PayChip(text: String, selected: Boolean, color: Color, modifier: Modifier, o
 fun CartRow(e: CartEntry) {
     Card(
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = C.Card),
         border = BorderStroke(1.dp, C.Border)
     ) {
         Column(Modifier.padding(12.dp)) {

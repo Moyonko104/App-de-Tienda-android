@@ -33,6 +33,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -66,21 +68,26 @@ fun CatalogScreen() {
     var creating by remember { mutableStateOf(false) }
 
     val all = remember(AppState.version) { Store.i.products() }
-    val list = remember(all, query) {
-        if (query.isBlank()) all
+    var sort by remember { mutableStateOf(loadSort("sort_catalog", SortMode.NAME)) }
+    val list = remember(all, query, sort) {
+        val base = if (query.isBlank()) all
         else {
             val q = normalize(query.trim())
             all.filter { normalize(it.name).contains(q) || it.code.contains(q) }
         }
+        base.applySort(sort)
     }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            SearchField(
-                value = query,
-                hint = "Buscar por nombre o código…",
-                modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp)
-            ) { query = it }
+            Row(
+                Modifier.padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SearchField(value = query, hint = "Buscar por nombre o código…", modifier = Modifier.weight(1f)) { query = it }
+                SortButton("sort_catalog", sort, SortMode.values().toList()) { sort = it }
+            }
             Text(
                 "${list.size} producto(s) · tocá uno para editarlo",
                 color = C.Muted,
@@ -132,20 +139,41 @@ fun ProductEditor(product: Product?, onClose: () -> Unit) {
     var confirmDelete by remember { mutableStateOf(false) }
     val markup = remember { Store.i.suggestedMarkup() }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) {
-            val saved = saveProductImage(ctx, uri)
-            if (saved != null) image = saved else toast(ctx, "No se pudo cargar la imagen")
+    var original by remember { mutableStateOf<String?>(null) }
+    var removing by remember { mutableStateOf(false) }
+    var autoRemove by remember { mutableStateOf(Store.i.getConfig("auto_remove_bg") == "1") }
+
+    fun cutOut(path: String) {
+        removing = true
+        BgRemoval.remove(ctx, path) { res ->
+            removing = false
+            if (res != null) {
+                original = path
+                image = res
+            } else {
+                toast(ctx, "No se pudo quitar el fondo. Hace falta Google Play Services e internet la primera vez.")
+            }
         }
+    }
+
+    fun onNewImage(saved: String?) {
+        if (saved == null) {
+            toast(ctx, "No se pudo cargar la imagen")
+            return
+        }
+        image = saved
+        original = null
+        if (autoRemove) cutOut(saved)
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onNewImage(saveProductImage(ctx, uri))
     }
 
     var camUri by rememberSaveable { mutableStateOf<Uri?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
         val u = camUri
-        if (ok && u != null) {
-            val saved = saveProductImage(ctx, u)
-            if (saved != null) image = saved else toast(ctx, "No se pudo guardar la foto")
-        }
+        if (ok && u != null) onNewImage(saveProductImage(ctx, u))
         File(ctx.cacheDir, "camera").listFiles()?.forEach { it.delete() }
     }
 
@@ -239,7 +267,7 @@ fun ProductEditor(product: Product?, onClose: () -> Unit) {
                         Text(
                             "Venta vacía: se va a guardar en " + money(Math.round(pp * (1 + markup / 100.0))) +
                                 " (+" + String.format("%.0f", markup) + "%)",
-                            color = C.AccentDark,
+                            color = C.Title,
                             fontSize = 14.sp
                         )
                     }
@@ -285,18 +313,49 @@ fun ProductEditor(product: Product?, onClose: () -> Unit) {
                             BigButton("📷 Sacar foto") { takePhoto() }
                             SoftButton("Elegir de la galería") { picker.launch("image/*") }
                             if (image != null) {
-                                TextButton(onClick = { image = null }) {
+                                TextButton(onClick = { image = null; original = null }) {
                                     Text("Quitar imagen", color = C.Price, fontSize = 15.sp)
                                 }
                             }
                         }
+                    }
+
+                    val cur = image
+                    if (cur != null && !cur.endsWith(".png")) {
+                        BigButton(
+                            if (removing) "Procesando…" else "✂ Quitar fondo",
+                            Modifier.fillMaxWidth(),
+                            color = C.Title,
+                            enabled = !removing
+                        ) { cutOut(cur) }
+                    }
+                    if (original != null) {
+                        SoftButton("Volver a la foto original", Modifier.fillMaxWidth()) {
+                            image = original
+                            original = null
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Switch(
+                            checked = autoRemove,
+                            onCheckedChange = {
+                                autoRemove = it
+                                Store.i.setConfig("auto_remove_bg", if (it) "1" else "0")
+                            },
+                            colors = SwitchDefaults.colors(checkedTrackColor = C.Accent)
+                        )
+                        Text("Quitar el fondo automáticamente al sacar o elegir una foto", fontSize = 14.sp, modifier = Modifier.weight(1f))
                     }
                 }
 
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .background(Color.White)
+                        .background(C.Card)
                         .padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -331,8 +390,8 @@ fun ProductEditor(product: Product?, onClose: () -> Unit) {
 
 @Composable
 private fun fieldColors() = OutlinedTextFieldDefaults.colors(
-    focusedContainerColor = Color.White,
-    unfocusedContainerColor = Color.White,
+    focusedContainerColor = C.Card,
+    unfocusedContainerColor = C.Card,
     focusedBorderColor = C.Accent,
     unfocusedBorderColor = C.Border
 )

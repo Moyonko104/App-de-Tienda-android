@@ -89,7 +89,7 @@ fun DebtsScreen() {
                 Card(
                     modifier = Modifier.clickable { expanded = if (open) null else d.id },
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color.White),
+                    colors = CardDefaults.cardColors(containerColor = C.Card),
                     border = BorderStroke(1.dp, C.Border)
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -109,7 +109,7 @@ fun DebtsScreen() {
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Pill("Total " + money(d.total), C.AccentDark)
+                            Pill("Total " + money(d.total), C.Title)
                             if (d.paid > 0) Pill("Pagó " + money(d.paid), C.Accent)
                         }
                         if (d.remaining <= 0) {
@@ -260,7 +260,7 @@ fun HistoryScreen() {
                     Card(
                         modifier = Modifier.clickable { open = if (isOpen) null else s.id },
                         shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = Color.White),
+                        colors = CardDefaults.cardColors(containerColor = C.Card),
                         border = BorderStroke(1.dp, C.Border)
                     ) {
                         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -280,7 +280,7 @@ fun HistoryScreen() {
                                     }
                                 }
                                 Column(horizontalAlignment = Alignment.End) {
-                                    Text(money(s.total), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = C.AccentDark)
+                                    Text(money(s.total), fontSize = 22.sp, fontWeight = FontWeight.Bold, color = C.Title)
                                     Text("Ganancia " + money(s.profit), color = C.Muted, fontSize = 13.sp)
                                 }
                             }

@@ -42,6 +42,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -72,41 +73,80 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-// ---------- Colores (los mismos de la app de escritorio) ----------
+// ---------- Tema claro / oscuro ----------
+
+object ThemeState {
+    /** "system", "light" o "dark" */
+    var mode by mutableStateOf("system")
+    var systemDark by mutableStateOf(false)
+    val dark: Boolean
+        get() = when (mode) {
+            "dark" -> true
+            "light" -> false
+            else -> systemDark
+        }
+}
+
+/** Colores de la app. Cambian solos según el modo claro u oscuro. */
 object C {
-    val Bg = Color(0xFFF3EFE6)
-    val Card = Color.White
-    val Border = Color(0xFFDDD5C4)
-    val Accent = Color(0xFF2E7D6B)
-    val AccentDark = Color(0xFF1F5949)
-    val AccentLight = Color(0xFFE4F0EC)
-    val Text = Color(0xFF2B2B2B)
-    val Muted = Color(0xFF767267)
-    val Price = Color(0xFF8B1A1A)
-    val SelfUse = Color(0xFF7B5EA7)
-    val Chip = Color(0xFFE7E1D2)
+    private fun pick(light: Long, dark: Long): Color = Color(if (ThemeState.dark) dark else light)
+
+    val Bg: Color get() = pick(0xFFF3EFE6, 0xFF121614)
+    val Card: Color get() = pick(0xFFFFFFFF, 0xFF1E2421)
+    val Border: Color get() = pick(0xFFDDD5C4, 0xFF39433F)
+    val Accent: Color get() = Color(0xFF2E7D6B)
+    val AccentDark: Color get() = Color(0xFF1F5949)
+    val AccentLight: Color get() = pick(0xFFE4F0EC, 0xFF234039)
+    /** Verde para textos e íconos (oscuro en modo claro, claro en modo oscuro). */
+    val Title: Color get() = pick(0xFF1F5949, 0xFF86D6BF)
+    val Text: Color get() = pick(0xFF2B2B2B, 0xFFE9EDEB)
+    val Muted: Color get() = pick(0xFF767267, 0xFF9DA8A3)
+    val Price: Color get() = pick(0xFF8B1A1A, 0xFFE57373)
+    val SelfUse: Color get() = pick(0xFF7B5EA7, 0xFFA88BD6)
+    val Chip: Color get() = pick(0xFFE7E1D2, 0xFF2D3532)
+    val ImgBg: Color get() = pick(0xFFF1EDE2, 0xFF2A312E)
+    val SurfaceVar: Color get() = pick(0xFFEAE4D5, 0xFF2A312E)
+    val TopBar: Color get() = pick(0xFF2E7D6B, 0xFF1B3D34)
 }
 
 @Composable
 fun TiendaTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = lightColorScheme(
+    val scheme = if (ThemeState.dark) {
+        darkColorScheme(
             primary = C.Accent,
             onPrimary = Color.White,
             primaryContainer = C.AccentLight,
-            onPrimaryContainer = C.AccentDark,
+            onPrimaryContainer = C.Title,
             secondary = C.AccentDark,
             background = C.Bg,
             onBackground = C.Text,
             surface = C.Card,
             onSurface = C.Text,
-            surfaceVariant = Color(0xFFEAE4D5),
+            surfaceVariant = C.SurfaceVar,
             onSurfaceVariant = C.Muted,
+            surfaceContainer = C.Card,
             outline = C.Border,
             error = C.Price
-        ),
-        content = content
-    )
+        )
+    } else {
+        lightColorScheme(
+            primary = C.Accent,
+            onPrimary = Color.White,
+            primaryContainer = C.AccentLight,
+            onPrimaryContainer = C.Title,
+            secondary = C.AccentDark,
+            background = C.Bg,
+            onBackground = C.Text,
+            surface = C.Card,
+            onSurface = C.Text,
+            surfaceVariant = C.SurfaceVar,
+            onSurfaceVariant = C.Muted,
+            surfaceContainer = C.Card,
+            outline = C.Border,
+            error = C.Price
+        )
+    }
+    MaterialTheme(colorScheme = scheme, content = content)
 }
 
 /** Estado global muy simple: cada vez que cambia la base, se sube la versión y las pantallas se recargan. */
@@ -238,10 +278,11 @@ fun ProductImage(path: String?, modifier: Modifier = Modifier) {
             }
         }
     }
-    Box(modifier.background(Color(0xFFF1EDE2)), contentAlignment = Alignment.Center) {
+    val cut = path?.endsWith(".png") == true
+    Box(modifier.background(if (cut) Color.White else C.ImgBg), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) {
-            Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
         } else {
             Text("Sin imagen", color = C.Muted, fontSize = 12.sp)
         }
@@ -276,7 +317,7 @@ fun SoftButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit)
         modifier = modifier.heightIn(min = 52.dp),
         shape = RoundedCornerShape(14.dp)
     ) {
-        Text(text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = C.AccentDark)
+        Text(text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = C.Title)
     }
 }
 
@@ -323,7 +364,7 @@ fun RoundBtn(label: String, size: Dp = 48.dp, onClick: () -> Unit) {
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = C.AccentDark)
+        Text(label, fontSize = 24.sp, fontWeight = FontWeight.Bold, color = C.Title)
     }
 }
 
@@ -361,8 +402,8 @@ fun SearchField(value: String, hint: String, modifier: Modifier = Modifier, onCh
         shape = RoundedCornerShape(14.dp),
         textStyle = TextStyle(fontSize = 17.sp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Color.White,
-            unfocusedContainerColor = Color.White,
+            focusedContainerColor = C.Card,
+            unfocusedContainerColor = C.Card,
             focusedBorderColor = C.Accent,
             unfocusedBorderColor = C.Border
         )
@@ -390,8 +431,8 @@ fun NumField(
         textStyle = TextStyle(fontSize = 18.sp),
         keyboardOptions = KeyboardOptions(keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = Color.White,
-            unfocusedContainerColor = Color.White,
+            focusedContainerColor = C.Card,
+            unfocusedContainerColor = C.Card,
             focusedBorderColor = C.Accent,
             unfocusedBorderColor = C.Border
         )
@@ -429,7 +470,7 @@ fun EmptyState(text: String) {
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) {
-    Text(text, modifier = modifier, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = C.AccentDark)
+    Text(text, modifier = modifier, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = C.Title)
 }
 
 val SpaceSm = Arrangement.spacedBy(8.dp)

@@ -121,6 +121,16 @@ fun MoreScreen() {
             MenuCard("Calculadora de precios", "Porcentaje de ganancia y precio sugerido") { sub = "precios" }
             MenuCard("Gráficos", "Cómo vienen las ventas, ganancias y unidades") { sub = "graficos" }
             Spacer(Modifier.height(6.dp))
+            SectionTitle("Apariencia")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("system" to "Automático", "light" to "Claro", "dark" to "Oscuro").forEach { (k, label) ->
+                    ChoiceChip(label, ThemeState.mode == k) {
+                        ThemeState.mode = k
+                        Store.i.setConfig("theme_mode", k)
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
             SectionTitle("Compartir con otra persona")
             Text(
                 "Armás un ZIP con tus datos y fotos, se lo mandás (WhatsApp, Drive, etc.) " +
@@ -219,12 +229,12 @@ private fun MenuCard(title: String, subtitle: String, onClick: () -> Unit) {
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        colors = CardDefaults.cardColors(containerColor = C.Card),
         border = BorderStroke(1.dp, C.Border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(18.dp)) {
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = C.AccentDark)
+            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = C.Title)
             Text(subtitle, fontSize = 14.sp, color = C.Muted)
         }
     }
@@ -236,14 +246,14 @@ private fun SubScreen(title: String, onBack: () -> Unit, content: @Composable ()
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(Color.White)
+                .background(C.Card)
                 .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Volver", tint = C.AccentDark)
+                Icon(Icons.Default.ArrowBack, contentDescription = "Volver", tint = C.Title)
             }
-            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = C.AccentDark)
+            Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = C.Title)
         }
         Box(Modifier.weight(1f)) { content() }
     }
@@ -270,7 +280,7 @@ fun PricesScreen() {
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = C.Card),
                 border = BorderStroke(1.dp, C.Border)
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -279,7 +289,7 @@ fun PricesScreen() {
                         String.format("%.1f", markup) + "%",
                         fontSize = 40.sp,
                         fontWeight = FontWeight.Bold,
-                        color = C.AccentDark
+                        color = C.Title
                     )
                     Text(
                         if (saved.isNotBlank()) "Valor manual. El promedio automático del catálogo sería " +
@@ -295,7 +305,7 @@ fun PricesScreen() {
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = C.Card),
                 border = BorderStroke(1.dp, C.Border)
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -325,7 +335,7 @@ fun PricesScreen() {
         item {
             Card(
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = C.Card),
                 border = BorderStroke(1.dp, C.Border)
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -348,7 +358,7 @@ fun PricesScreen() {
             val margin = if (p.purchase > 0) (p.sale - p.purchase).toDouble() / p.purchase * 100.0 else null
             Card(
                 shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
+                colors = CardDefaults.cardColors(containerColor = C.Card),
                 border = BorderStroke(1.dp, C.Border)
             ) {
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -364,7 +374,7 @@ fun PricesScreen() {
                         if (margin != null) String.format("%.0f", margin) + "%" else "N/D",
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (margin != null && margin < 0) C.Price else C.AccentDark
+                        color = if (margin != null && margin < 0) C.Price else C.Title
                     )
                 }
             }
@@ -466,7 +476,7 @@ fun ChartsScreen() {
 
         Card(
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
+            colors = CardDefaults.cardColors(containerColor = C.Card),
             border = BorderStroke(1.dp, C.Border)
         ) {
             if (points.isEmpty()) {
@@ -549,7 +559,7 @@ fun AreaChart(points: List<DayPoint>, modifier: Modifier = Modifier) {
         drawPath(area, C.Accent.copy(alpha = 0.28f))
         drawPath(line, C.Accent, style = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
         if (n <= 45) {
-            points.forEachIndexed { i, p -> drawCircle(C.AccentDark, 7f, Offset(xAt(i), yAt(p.value))) }
+            points.forEachIndexed { i, p -> drawCircle(C.Title, 7f, Offset(xAt(i), yAt(p.value))) }
         }
 
         // fechas abajo (primera, del medio, última)
