@@ -548,6 +548,41 @@ class Store private constructor(private val appCtx: Context) :
         return id
     }
 
+    /** Carga deudas ya existentes (ej. anotadas en papel). No toca el stock. */
+    fun importDebts(debts: List<Triple<String, String, List<LineItem>>>): Int {
+        val db = writableDatabase
+        var n = 0
+        db.beginTransaction()
+        try {
+            for ((debtor, datetime, items) in debts) {
+                val cv = ContentValues()
+                cv.put("datetime", datetime)
+                cv.put("debtor_name", debtor)
+                cv.put("total", items.sumOf { it.subtotal })
+                cv.put("paid_amount", 0)
+                cv.put("status", "pendiente")
+                val id = db.insertOrThrow("debts", null, cv)
+                for (li in items) {
+                    val ic = ContentValues()
+                    ic.put("debt_id", id)
+                    ic.put("product_id", li.productId)
+                    ic.put("product_name", li.name)
+                    ic.put("quantity", li.qty)
+                    ic.put("unit_price", li.unitPrice)
+                    ic.put("unit_cost", li.unitCost)
+                    ic.put("subtotal", li.subtotal)
+                    ic.put("variant", li.variant)
+                    db.insertOrThrow("debt_items", null, ic)
+                }
+                n++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return n
+    }
+
     fun debts(): List<Debt> =
         query("SELECT * FROM debts WHERE status != 'pagado' ORDER BY datetime DESC") { it.toDebt() }
 

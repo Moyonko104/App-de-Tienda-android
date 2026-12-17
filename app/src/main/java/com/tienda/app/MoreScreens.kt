@@ -71,6 +71,7 @@ fun MoreScreen() {
     var shareDialog by remember { mutableStateOf(false) }
     var pendingType by remember { mutableStateOf<String?>(null) }
     var pendingHist by remember { mutableStateOf<HistParse?>(null) }
+    var pendingDebt by remember { mutableStateOf<DebtParse?>(null) }
     BackHandler(enabled = sub != null) { sub = null }
 
     val zipImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -85,6 +86,14 @@ fun MoreScreen() {
             val p = HistoryImport.read(ctx, uri)
             if (p == null) toast(ctx, "No pude leer el archivo. Revisá que sea un CSV con las columnas indicadas.")
             else pendingHist = p
+        }
+    }
+
+    val debtImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val p = DebtImport.read(ctx, uri)
+            if (p == null) toast(ctx, "No pude leer el archivo. Revisá que sea un CSV con las columnas indicadas.")
+            else pendingDebt = p
         }
     }
 
@@ -131,6 +140,9 @@ fun MoreScreen() {
             MenuCard("Gráficos", "Cómo vienen las ventas, ganancias y unidades") { sub = "graficos" }
             MenuCard("Importar historial (CSV)", "Cargar ventas anotadas en papel o en una planilla") {
                 histImporter.launch(arrayOf("*/*"))
+            }
+            MenuCard("Importar deudores (CSV)", "Cargar deudas anotadas en papel o en una planilla") {
+                debtImporter.launch(arrayOf("*/*"))
             }
             Spacer(Modifier.height(6.dp))
             SectionTitle("Apariencia")
@@ -215,6 +227,23 @@ fun MoreScreen() {
             confirmButton = {},
             dismissButton = { TextButton(onClick = { shareDialog = false }) { Text("Cancelar", fontSize = 16.sp) } }
         )
+    }
+
+    pendingDebt?.let { p ->
+        Confirm(
+            title = "Importar deudores",
+            text = "Se agregan ${p.debts} deuda(s) pendientes (${p.rows.size} línea(s)). No cambia el stock." +
+                (if (p.unmatched > 0) "\n\n${p.unmatched} producto(s) no están en el catálogo: se cargan sin costo." else "") +
+                (if (p.badLines > 0) "\n\nSe ignoraron ${p.badLines} línea(s) con datos incompletos." else "") +
+                "\n\nSi ya importaste este mismo archivo antes, las deudas se van a duplicar.",
+            confirmLabel = "Importar",
+            onNo = { pendingDebt = null }
+        ) {
+            val n = DebtImport.apply(p.rows)
+            pendingDebt = null
+            AppState.bump()
+            toast(ctx, "$n deuda(s) agregadas")
+        }
     }
 
     pendingHist?.let { p ->

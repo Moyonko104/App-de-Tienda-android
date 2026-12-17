@@ -11,18 +11,20 @@ data class HistRow(
     val qty: Int,
     val price: Long,
     val cost: Long?,
-    val payment: String
+    val payment: String,
+    val variant: String = ""
 )
 
 class HistParse(val rows: List<HistRow>, val badLines: Int, val sales: Int, val unmatched: Int)
 
 /**
  * Importa un historial de ventas desde un CSV (separado por coma o punto y coma).
- * Columnas: fecha, hora (opcional), producto, cantidad, precio, costo (opcional), pago (opcional).
+ * Columnas: fecha, hora (opcional), producto, cantidad, precio, costo (opcional), pago (opcional),
+ * variante (opcional, ej. la marca del jabón líquido).
  */
 object HistoryImport {
 
-    private fun splitLine(line: String, d: Char): List<String> {
+    internal fun splitLine(line: String, d: Char): List<String> {
         val out = ArrayList<String>()
         val sb = StringBuilder()
         var quoted = false
@@ -43,7 +45,7 @@ object HistoryImport {
     private fun fmtDate(y: Int, m: Int, d: Int): String? =
         if (m in 1..12 && d in 1..31) String.format(Locale.US, "%04d-%02d-%02d", y, m, d) else null
 
-    private fun parseDate(s: String): String? {
+    internal fun parseDate(s: String): String? {
         val t = s.trim()
         val iso = Regex("^(\\d{4})-(\\d{1,2})-(\\d{1,2})$").matchEntire(t)
         if (iso != null) {
@@ -74,9 +76,9 @@ object HistoryImport {
         }
     }
 
-    private fun digits(s: String): String = s.filter { it.isDigit() }
+    internal fun digits(s: String): String = s.filter { it.isDigit() }
 
-    private fun findProduct(products: List<Product>, name: String): Product? {
+    internal fun findProduct(products: List<Product>, name: String): Product? {
         val exact = normalize(name.trim())
         val base = normalize(name.substringBefore(" (").trim())
         return products.firstOrNull { normalize(it.name.trim()) == exact }
@@ -101,6 +103,7 @@ object HistoryImport {
             val cPrice = col("precio", "precio unitario", "precio_unitario")
             val cCost = col("costo", "costo unitario", "costo_unitario")
             val cPay = col("pago", "forma de pago", "forma_de_pago")
+            val cVar = col("variante")
             if (cDate < 0 || cProd < 0 || cQty < 0 || cPrice < 0) return null
 
             val rows = ArrayList<HistRow>()
@@ -118,7 +121,7 @@ object HistoryImport {
                 }
                 val costText = get(cCost)
                 val cost = if (costText.isEmpty()) null else digits(costText).toLongOrNull()
-                rows.add(HistRow(date, parseTime(get(cTime)), prod, qty, price, cost, payKey(get(cPay))))
+                rows.add(HistRow(date, parseTime(get(cTime)), prod, qty, price, cost, payKey(get(cPay)), get(cVar)))
             }
             if (rows.isEmpty()) return null
 
@@ -154,7 +157,8 @@ object HistoryImport {
                     name = p?.name ?: r.product,
                     qty = r.qty,
                     unitPrice = if (r.payment == "uso_propio") cost else r.price,
-                    unitCost = cost
+                    unitCost = cost,
+                    variant = r.variant.ifBlank { null }
                 )
             }
             Triple(datetime, items, first.payment)
