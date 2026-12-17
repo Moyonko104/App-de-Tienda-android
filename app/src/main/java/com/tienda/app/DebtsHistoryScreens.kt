@@ -197,6 +197,17 @@ private fun paymentLabel(p: String) = when (p) {
     else -> "Efectivo"
 }
 
+private val MONTH_NAMES = listOf(
+    "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"
+)
+
+/** "2026-04" -> "abril 2026" */
+private fun monthLabel(ym: String): String {
+    val m = ym.substring(5, 7).toIntOrNull() ?: return ym
+    return if (m in 1..12) MONTH_NAMES[m - 1] + " " + ym.substring(0, 4) else ym
+}
+
 @Composable
 fun HistoryScreen() {
     val ctx = LocalContext.current
@@ -204,14 +215,19 @@ fun HistoryScreen() {
     var open by rememberSaveable { mutableStateOf<Long?>(null) }
     var deleteFor by remember { mutableStateOf<Sale?>(null) }
 
+    val months = remember(AppState.version) { Store.i.saleMonths() }
     val sales = remember(AppState.version, range) {
-        val from = when (range) {
-            "hoy" -> dayStr(0)
-            "7" -> dayStr(-6)
-            "30" -> dayStr(-29)
-            else -> null
+        if (range.startsWith("m:")) {
+            Store.i.salesInMonth(range.substring(2))
+        } else {
+            val from = when (range) {
+                "hoy" -> dayStr(0)
+                "7" -> dayStr(-6)
+                "30" -> dayStr(-29)
+                else -> null
+            }
+            Store.i.sales(from)
         }
-        Store.i.sales(from)
     }
     val real = sales.filter { it.source != "autoconsumo" }
 
@@ -224,6 +240,18 @@ fun HistoryScreen() {
         ) {
             listOf("hoy" to "Hoy", "7" to "7 días", "30" to "30 días", "todo" to "Todo").forEach { (k, label) ->
                 ChoiceChip(label, range == k) { range = k; open = null }
+            }
+        }
+        if (months.isNotEmpty()) {
+            Row(
+                Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                months.forEach { ym ->
+                    ChoiceChip(monthLabel(ym), range == "m:" + ym) { range = "m:" + ym; open = null }
+                }
             }
         }
 

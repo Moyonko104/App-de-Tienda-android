@@ -496,6 +496,16 @@ class Store private constructor(private val appCtx: Context) :
             ) { it.toSale() }
         }
 
+    /** Meses con ventas ("2026-04"), del más nuevo al más viejo. */
+    fun saleMonths(): List<String> =
+        query("SELECT DISTINCT substr(datetime,1,7) AS m FROM sales ORDER BY m DESC") { it.s("m") }
+
+    fun salesInMonth(ym: String): List<Sale> =
+        query(
+            "SELECT * FROM sales WHERE substr(datetime,1,7) = ? ORDER BY datetime DESC",
+            arrayOf(ym)
+        ) { it.toSale() }
+
     fun saleItems(saleId: Long): List<LineItem> =
         query("SELECT * FROM sale_items WHERE sale_id=?", arrayOf(saleId.toString())) { it.toLine() }
 
