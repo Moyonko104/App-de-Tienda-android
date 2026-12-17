@@ -20,3 +20,11 @@ misma base de datos SQLite que la versión de escritorio.
 ## Logo / ícono
 Está en `app/src/main/res/drawable/ic_launcher.xml` (vector). Se puede reemplazar por un PNG
 llamado `ic_launcher.png` en `res/drawable` (borrando el .xml).
+
+## Firma y actualizaciones
+El APK se firma siempre con `app/mitienda.keystore`, así que cada versión nueva se instala
+ENCIMA de la anterior sin borrar datos. Conviene dejar el repositorio en **privado**.
+
+## Privacidad
+La app no tiene permiso de internet y no usa servicios en segundo plano. Al terminar cada
+compilación, GitHub Actions imprime la lista de permisos del APK ("Mostrar permisos del APK").

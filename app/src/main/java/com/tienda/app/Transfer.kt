@@ -45,9 +45,16 @@ object Transfer {
 
             val images = LinkedHashSet<File>()
             for (p in Store.i.products()) {
-                val path = p.imagePath ?: continue
-                val f = File(path)
-                if (f.exists()) images.add(f)
+                val path = p.imagePath
+                if (path != null) {
+                    val f = File(path)
+                    if (f.exists()) images.add(f)
+                }
+                for (v in p.variantList) {
+                    val vp = v.imagePath ?: continue
+                    val vf = File(vp)
+                    if (vf.exists()) images.add(vf)
+                }
             }
 
             if (catalogOnly) {
@@ -138,6 +145,7 @@ object Transfer {
                 srcImages.listFiles()?.forEach { it.copyTo(File(imgDir, it.name), overwrite = true) }
                 if (!Store.replaceWith(ctx, dbFile)) return null
                 Store.i.relinkImages(imgDir)
+                Store.i.relinkVariantImages(imgDir)
                 CartState.clear()
                 ImgCache.map.evictAll()
                 return "Datos importados correctamente"
@@ -152,13 +160,34 @@ object Transfer {
                         val name = c.str("name").trim()
                         if (name.isEmpty()) continue
                         val img = c.str("image_path")
+                        // variantes con su foto (si el archivo es de una versión vieja, solo los nombres)
+                        val vl = ArrayList<Variant>()
+                        try {
+                            src.rawQuery(
+                                "SELECT name, image_path FROM product_variants WHERE product_id=? ORDER BY id",
+                                arrayOf(c.num("id").toString())
+                            ).use { vc ->
+                                while (vc.moveToNext()) {
+                                    val vn = (vc.getString(0) ?: "").trim()
+                                    if (vn.isEmpty()) continue
+                                    val vi = vc.getString(1)
+                                    vl.add(Variant(0, vn, 0, if (vi.isNullOrBlank()) null else vi))
+                                }
+                            }
+                        } catch (e: Exception) {
+                            // no hay tabla de variantes en ese archivo
+                        }
+                        if (vl.isEmpty()) {
+                            c.str("variant_options").split(",").map { it.trim() }
+                                .filter { it.isNotEmpty() }.forEach { vl.add(Variant(0, it, 0, null)) }
+                        }
                         rows.add(
                             Product(
                                 id = 0,
                                 code = "",
                                 name = name,
                                 category = c.str("category").ifBlank { Store.CATEGORIES[0] },
-                                variants = c.str("variant_options").split(",").map { it.trim() }.filter { it.isNotEmpty() },
+                                variantList = vl,
                                 imagePath = if (img.isBlank()) null else img,
                                 purchase = c.num("purchase_price"),
                                 sale = c.num("sale_price"),
@@ -185,15 +214,32 @@ object Transfer {
                         img = dest.absolutePath
                     }
                 }
+                // copia la foto de una variante desde el ZIP; null si no vino
+                fun varImg(v: Variant): String? {
+                    val n = v.imagePath?.let { File(it).name } ?: return null
+                    val sf = File(srcImages, n)
+                    if (!sf.exists()) return null
+                    val dest = File(imgDir, n)
+                    sf.copyTo(dest, overwrite = true)
+                    return dest.absolutePath
+                }
                 val ex = existing[normalize(r.name)]
                 if (ex != null) {
+                    // las variantes que ya existen conservan su stock; la foto nueva (si vino) reemplaza
+                    val merged = r.variantList.map { nv ->
+                        val old = ex.variantList.firstOrNull { normalize(it.name.trim()) == normalize(nv.name) }
+                        VariantInput(old?.id, nv.name, old?.stock ?: 0, varImg(nv) ?: old?.imagePath)
+                    }
                     Store.i.updateProduct(
                         ex.id, ex.name, r.category, img ?: ex.imagePath,
-                        r.purchase, r.sale, ex.stock, r.variants
+                        r.purchase, r.sale, ex.stock, merged
                     )
                     updated++
                 } else {
-                    Store.i.addProduct(r.name, r.category, img, r.purchase, r.sale, 0, r.variants)
+                    Store.i.addProduct(
+                        r.name, r.category, img, r.purchase, r.sale, 0,
+                        r.variantList.map { VariantInput(null, it.name, 0, varImg(it)) }
+                    )
                     added++
                 }
             }

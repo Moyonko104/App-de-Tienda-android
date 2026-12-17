@@ -15,10 +15,23 @@ android {
         versionName = "1.0"
     }
 
+    // Firma fija: así cada versión nueva se instala ENCIMA de la anterior sin borrar los datos.
+    signingConfigs {
+        create("fija") {
+            storeFile = file("mitienda.keystore")
+            storePassword = "mitienda123"
+            keyAlias = "mitienda"
+            keyPassword = "mitienda123"
+        }
+    }
+
     buildTypes {
+        getByName("debug") {
+            signingConfig = signingConfigs.getByName("fija")
+        }
         release {
             isMinifyEnabled = false
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("fija")
         }
     }
     compileOptions {

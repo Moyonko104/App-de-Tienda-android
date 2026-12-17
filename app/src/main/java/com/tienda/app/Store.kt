@@ -12,24 +12,33 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
+/** Variante de un producto (ej. sabor) con su propio stock y foto. */
+data class Variant(val id: Long, val name: String, val stock: Int, val imagePath: String?)
+
+/** Lo que manda el editor al guardar: id null = variante nueva. */
+data class VariantInput(val id: Long?, val name: String, val stock: Int, val imagePath: String?)
+
 data class Product(
     val id: Long,
     val code: String,
     val name: String,
     val category: String,
-    val variants: List<String>,
     val imagePath: String?,
     val purchase: Long,
     val sale: Long,
-    val stock: Int
-)
+    val stock: Int,
+    val variantList: List<Variant> = emptyList()
+) {
+    val variants: List<String> get() = variantList.map { it.name }
+}
 
 data class LineItem(
     val productId: Long?,
     val name: String,
     val qty: Int,
     val unitPrice: Long,
-    val unitCost: Long
+    val unitCost: Long,
+    val variant: String? = null
 ) {
     val subtotal: Long get() = qty * unitPrice
 }
@@ -143,9 +152,46 @@ class Store private constructor(private val appCtx: Context) :
                 FOREIGN KEY (debt_id) REFERENCES debts (id) ON DELETE CASCADE)"""
         )
         db.execSQL("CREATE TABLE IF NOT EXISTS config (key TEXT PRIMARY KEY, value TEXT)")
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS product_variants (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                stock INTEGER NOT NULL DEFAULT 0,
+                image_path TEXT,
+                FOREIGN KEY (product_id) REFERENCES products (id) ON DELETE CASCADE)"""
+        )
         addColumnIfMissing(db, "products", "category", "TEXT NOT NULL DEFAULT 'Sueltos'")
         addColumnIfMissing(db, "products", "variant_options", "TEXT NOT NULL DEFAULT ''")
         addColumnIfMissing(db, "sales", "payment_method", "TEXT NOT NULL DEFAULT 'efectivo'")
+        addColumnIfMissing(db, "sale_items", "variant", "TEXT")
+        addColumnIfMissing(db, "debt_items", "variant", "TEXT")
+        migrateVariants(db)
+    }
+
+    /**
+     * Las variantes que antes eran solo texto (variant_options) pasan a filas con stock 0.
+     * No toca el stock general del producto: se reparte cuando se edita el producto.
+     */
+    private fun migrateVariants(db: SQLiteDatabase) {
+        val todo = ArrayList<Pair<Long, String>>()
+        db.rawQuery(
+            "SELECT p.id, p.variant_options FROM products p WHERE p.variant_options != '' " +
+                "AND NOT EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.id)",
+            null
+        ).use { c ->
+            while (c.moveToNext()) todo.add(c.getLong(0) to (c.getString(1) ?: ""))
+        }
+        for ((id, opts) in todo) {
+            val names = opts.split(",").map { it.trim() }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }
+            for (n in names) {
+                val cv = ContentValues()
+                cv.put("product_id", id)
+                cv.put("name", n)
+                cv.put("stock", 0)
+                db.insert("product_variants", null, cv)
+            }
+        }
     }
 
     private fun addColumnIfMissing(db: SQLiteDatabase, table: String, col: String, def: String) {
@@ -185,15 +231,29 @@ class Store private constructor(private val appCtx: Context) :
         code = s("code"),
         name = s("name"),
         category = s("category"),
-        variants = s("variant_options").split(",").map { it.trim() }.filter { it.isNotEmpty() },
         imagePath = sn("image_path"),
         purchase = l("purchase_price"),
         sale = l("sale_price"),
         stock = l("stock").toInt()
     )
 
-    fun products(): List<Product> =
-        query("SELECT * FROM products ORDER BY name COLLATE NOCASE ASC") { it.toProduct() }
+    fun products(): List<Product> {
+        val list = query("SELECT * FROM products ORDER BY name COLLATE NOCASE ASC") { it.toProduct() }
+        val byProduct = HashMap<Long, MutableList<Variant>>()
+        readableDatabase.rawQuery(
+            "SELECT id, product_id, name, stock, image_path FROM product_variants ORDER BY id", null
+        ).use { c ->
+            while (c.moveToNext()) {
+                byProduct.getOrPut(c.getLong(1)) { ArrayList() }.add(
+                    Variant(c.getLong(0), c.getString(2) ?: "", c.getInt(3), if (c.isNull(4)) null else c.getString(4))
+                )
+            }
+        }
+        return list.map { p ->
+            val vs = byProduct[p.id]
+            if (vs == null) p else p.copy(variantList = vs)
+        }
+    }
 
     private fun nextCode(): String {
         var n = 1L
@@ -205,12 +265,12 @@ class Store private constructor(private val appCtx: Context) :
 
     private fun productValues(
         name: String, category: String, image: String?, purchase: Long,
-        sale: Long, stock: Int, variants: List<String>
+        sale: Long, stock: Int, variants: List<VariantInput>
     ): ContentValues {
         val cv = ContentValues()
         cv.put("name", name)
         cv.put("category", category)
-        cv.put("variant_options", variants.joinToString(", "))
+        cv.put("variant_options", variants.joinToString(", ") { it.name })
         cv.put("image_path", image)
         cv.put("purchase_price", purchase)
         cv.put("sale_price", sale)
@@ -218,22 +278,63 @@ class Store private constructor(private val appCtx: Context) :
         return cv
     }
 
+    /** Deja las variantes del producto exactamente como la lista: actualiza, crea y borra. */
+    private fun saveVariants(db: SQLiteDatabase, productId: Long, variants: List<VariantInput>) {
+        val keep = variants.mapNotNull { it.id }.toSet()
+        val existing = ArrayList<Long>()
+        db.rawQuery("SELECT id FROM product_variants WHERE product_id=?", arrayOf(productId.toString())).use { c ->
+            while (c.moveToNext()) existing.add(c.getLong(0))
+        }
+        for (id in existing) {
+            if (id !in keep) db.delete("product_variants", "id=?", arrayOf(id.toString()))
+        }
+        for (v in variants) {
+            val cv = ContentValues()
+            cv.put("name", v.name)
+            cv.put("stock", v.stock)
+            cv.put("image_path", v.imagePath)
+            if (v.id != null) {
+                db.update("product_variants", cv, "id=?", arrayOf(v.id.toString()))
+            } else {
+                cv.put("product_id", productId)
+                db.insertOrThrow("product_variants", null, cv)
+            }
+        }
+    }
+
+    /** Si hay variantes, quien llama debe pasar como stock la suma de ellas. */
     fun addProduct(
         name: String, category: String, image: String?, purchase: Long,
-        sale: Long, stock: Int, variants: List<String>
+        sale: Long, stock: Int, variants: List<VariantInput>
     ) {
         val cv = productValues(name, category, image, purchase, sale, stock, variants)
         cv.put("code", nextCode())
         cv.put("created_at", nowStr())
-        writableDatabase.insertOrThrow("products", null, cv)
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val id = db.insertOrThrow("products", null, cv)
+            saveVariants(db, id, variants)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun updateProduct(
         id: Long, name: String, category: String, image: String?, purchase: Long,
-        sale: Long, stock: Int, variants: List<String>
+        sale: Long, stock: Int, variants: List<VariantInput>
     ) {
         val cv = productValues(name, category, image, purchase, sale, stock, variants)
-        writableDatabase.update("products", cv, "id=?", arrayOf(id.toString()))
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.update("products", cv, "id=?", arrayOf(id.toString()))
+            saveVariants(db, id, variants)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
     }
 
     fun deleteProduct(id: Long) {
@@ -265,12 +366,19 @@ class Store private constructor(private val appCtx: Context) :
             cv.put("unit_price", li.unitPrice)
             cv.put("unit_cost", li.unitCost)
             cv.put("subtotal", li.subtotal)
+            cv.put("variant", li.variant)
             db.insertOrThrow(table, null, cv)
             if (li.productId != null) {
                 db.execSQL(
                     "UPDATE products SET stock = stock - ? WHERE id = ?",
                     arrayOf<Any?>(li.qty, li.productId)
                 )
+                if (li.variant != null) {
+                    db.execSQL(
+                        "UPDATE product_variants SET stock = stock - ? WHERE product_id = ? AND name = ? COLLATE NOCASE",
+                        arrayOf<Any?>(li.qty, li.productId, li.variant)
+                    )
+                }
             }
         }
     }
@@ -297,6 +405,43 @@ class Store private constructor(private val appCtx: Context) :
         return id
     }
 
+    /** Carga ventas antiguas (ej. anotadas en papel). NO modifica el stock. Devuelve cuántas ventas creó. */
+    fun importSales(sales: List<Triple<String, List<LineItem>, String>>): Int {
+        val db = writableDatabase
+        var n = 0
+        db.beginTransaction()
+        try {
+            for ((datetime, items, pay) in sales) {
+                val total = items.sumOf { it.subtotal }
+                val profit = items.sumOf { it.qty * (it.unitPrice - it.unitCost) }
+                val cv = ContentValues()
+                cv.put("datetime", datetime)
+                cv.put("total", total)
+                cv.put("profit", profit)
+                cv.put("source", if (pay == "uso_propio") "autoconsumo" else "venta")
+                cv.put("payment_method", pay)
+                val id = db.insertOrThrow("sales", null, cv)
+                for (li in items) {
+                    val ic = ContentValues()
+                    ic.put("sale_id", id)
+                    ic.put("product_id", li.productId)
+                    ic.put("product_name", li.name)
+                    ic.put("quantity", li.qty)
+                    ic.put("unit_price", li.unitPrice)
+                    ic.put("unit_cost", li.unitCost)
+                    ic.put("subtotal", li.subtotal)
+                    ic.put("variant", li.variant)
+                    db.insertOrThrow("sale_items", null, ic)
+                }
+                n++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return n
+    }
+
     fun deleteSale(saleId: Long) {
         val db = writableDatabase
         val items = saleItems(saleId)
@@ -308,6 +453,12 @@ class Store private constructor(private val appCtx: Context) :
                         "UPDATE products SET stock = stock + ? WHERE id = ?",
                         arrayOf<Any?>(li.qty, li.productId)
                     )
+                    if (li.variant != null) {
+                        db.execSQL(
+                            "UPDATE product_variants SET stock = stock + ? WHERE product_id = ? AND name = ? COLLATE NOCASE",
+                            arrayOf<Any?>(li.qty, li.productId, li.variant)
+                        )
+                    }
                 }
             }
             db.delete("sale_items", "sale_id=?", arrayOf(saleId.toString()))
@@ -330,7 +481,8 @@ class Store private constructor(private val appCtx: Context) :
             name = s("product_name"),
             qty = l("quantity").toInt(),
             unitPrice = l("unit_price"),
-            unitCost = l("unit_cost")
+            unitCost = l("unit_cost"),
+            variant = sn("variant")
         )
     }
 
@@ -438,6 +590,7 @@ class Store private constructor(private val appCtx: Context) :
                 ic.put("unit_price", li.unitPrice)
                 ic.put("unit_cost", li.unitCost)
                 ic.put("subtotal", li.subtotal)
+                ic.put("variant", li.variant)
                 db.insertOrThrow("sale_items", null, ic)
             }
             db.execSQL(
@@ -485,6 +638,23 @@ class Store private constructor(private val appCtx: Context) :
                     "UPDATE products SET image_path = ? WHERE id = ?",
                     arrayOf<Any?>(newPath, p.id)
                 )
+            }
+        }
+    }
+
+    /** Igual que relinkImages pero para las fotos de las variantes. */
+    fun relinkVariantImages(imagesDir: File) {
+        for (p in products()) {
+            for (v in p.variantList) {
+                val path = v.imagePath ?: continue
+                val local = File(imagesDir, File(path).name)
+                val newPath: String? = if (local.exists()) local.absolutePath else null
+                if (newPath != path) {
+                    writableDatabase.execSQL(
+                        "UPDATE product_variants SET image_path = ? WHERE id = ?",
+                        arrayOf<Any?>(newPath, v.id)
+                    )
+                }
             }
         }
     }

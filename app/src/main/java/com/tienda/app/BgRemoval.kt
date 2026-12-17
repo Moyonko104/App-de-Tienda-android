@@ -28,7 +28,7 @@ object BgRemoval {
             segmenter.process(InputImage.fromBitmap(src, 0))
                 .addOnSuccessListener { result ->
                     val fg = result.foregroundBitmap
-                    val saved = if (fg == null) null else saveCutout(ctx, trim(fg))
+                    val saved = if (fg == null) null else saveCutout(ctx, trim(feather(fg)))
                     segmenter.close()
                     onResult(saved)
                 }
@@ -38,6 +38,53 @@ object BgRemoval {
                 }
         } catch (e: Exception) {
             onResult(null)
+        }
+    }
+
+    /**
+     * Suaviza los bordes del recorte: aplica un blur ligero solo al canal alfa (transparencia).
+     * Nunca agranda el objeto (alfa nuevo = mínimo entre el original y el difuminado), así no
+     * aparecen píxeles oscuros fuera del borde; solo se degrada la transparencia hacia adentro.
+     */
+    private fun feather(b: Bitmap): Bitmap {
+        val w = b.width
+        val h = b.height
+        val r = maxOf(1, maxOf(w, h) / 400)
+        val px = IntArray(w * h)
+        b.getPixels(px, 0, w, 0, 0, w, h)
+        val orig = ByteArray(w * h)
+        for (i in px.indices) orig[i] = (px[i] ushr 24).toByte()
+        var a = orig.copyOf()
+        val tmp = ByteArray(w * h)
+        repeat(2) {
+            boxBlur(a, tmp, w, h, r, true)
+            boxBlur(tmp, a, w, h, r, false)
+        }
+        for (i in px.indices) {
+            val na = minOf(orig[i].toInt() and 0xFF, a[i].toInt() and 0xFF)
+            px[i] = (na shl 24) or (px[i] and 0x00FFFFFF)
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(px, 0, w, 0, 0, w, h)
+        return out
+    }
+
+    /** Blur de caja separable (una dirección por llamada) con los bordes de la imagen replicados. */
+    private fun boxBlur(src: ByteArray, dst: ByteArray, w: Int, h: Int, r: Int, horizontal: Boolean) {
+        val lines = if (horizontal) h else w
+        val len = if (horizontal) w else h
+        val step = if (horizontal) 1 else w
+        val size = 2 * r + 1
+        for (l in 0 until lines) {
+            val base = if (horizontal) l * w else l
+            fun at(i: Int): Int = src[base + i.coerceIn(0, len - 1) * step].toInt() and 0xFF
+            var sum = 0
+            for (k in -r..r) sum += at(k)
+            dst[base] = (sum / size).toByte()
+            for (i in 1 until len) {
+                sum += at(i + r) - at(i - r - 1)
+                dst[base + i * step] = (sum / size).toByte()
+            }
         }
     }
 

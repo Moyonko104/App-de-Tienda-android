@@ -70,12 +70,21 @@ fun MoreScreen() {
     var confirmImport by remember { mutableStateOf<android.net.Uri?>(null) }
     var shareDialog by remember { mutableStateOf(false) }
     var pendingType by remember { mutableStateOf<String?>(null) }
+    var pendingHist by remember { mutableStateOf<HistParse?>(null) }
     BackHandler(enabled = sub != null) { sub = null }
 
     val zipImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val t = Transfer.inspect(ctx, uri)
             if (t == null) toast(ctx, "El archivo no es un ZIP de datos válido") else pendingType = t
+        }
+    }
+
+    val histImporter = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val p = HistoryImport.read(ctx, uri)
+            if (p == null) toast(ctx, "No pude leer el archivo. Revisá que sea un CSV con las columnas indicadas.")
+            else pendingHist = p
         }
     }
 
@@ -120,6 +129,9 @@ fun MoreScreen() {
         ) {
             MenuCard("Calculadora de precios", "Porcentaje de ganancia y precio sugerido") { sub = "precios" }
             MenuCard("Gráficos", "Cómo vienen las ventas, ganancias y unidades") { sub = "graficos" }
+            MenuCard("Importar historial (CSV)", "Cargar ventas anotadas en papel o en una planilla") {
+                histImporter.launch(arrayOf("*/*"))
+            }
             Spacer(Modifier.height(6.dp))
             SectionTitle("Apariencia")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -203,6 +215,23 @@ fun MoreScreen() {
             confirmButton = {},
             dismissButton = { TextButton(onClick = { shareDialog = false }) { Text("Cancelar", fontSize = 16.sp) } }
         )
+    }
+
+    pendingHist?.let { p ->
+        Confirm(
+            title = "Importar historial",
+            text = "Se agregan ${p.sales} venta(s) (${p.rows.size} línea(s)) al historial. No cambia el stock." +
+                (if (p.unmatched > 0) "\n\n${p.unmatched} producto(s) no están en el catálogo: se cargan sin costo, así que su ganancia saldrá igual al total." else "") +
+                (if (p.badLines > 0) "\n\nSe ignoraron ${p.badLines} línea(s) con datos incompletos." else "") +
+                "\n\nSi ya importaste este mismo archivo antes, las ventas se van a duplicar.",
+            confirmLabel = "Importar",
+            onNo = { pendingHist = null }
+        ) {
+            val n = HistoryImport.apply(p.rows)
+            pendingHist = null
+            AppState.bump()
+            toast(ctx, "$n venta(s) agregadas al historial")
+        }
     }
 
     pendingType?.let { type ->

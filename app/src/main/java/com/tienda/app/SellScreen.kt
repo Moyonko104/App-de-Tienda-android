@@ -4,6 +4,8 @@ package com.tienda.app
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -133,6 +135,15 @@ fun ProductCard(p: Product, showStock: Boolean, onClick: () -> Unit) {
                         color = if (p.stock <= 0) C.Price else C.Muted,
                         fontSize = 13.sp
                     )
+                    p.variantList.forEach { v ->
+                        Text(
+                            "${v.name}: ${v.stock}",
+                            color = if (v.stock <= 0) C.Price else C.Muted,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -249,13 +260,57 @@ fun CartBar(modifier: Modifier, onClick: () -> Unit) {
     }
 }
 
+/** Tira deslizable con la foto de cada variante; debajo de cada foto, su nombre y su stock. */
+@Composable
+fun VariantGallery(p: Product, selected: String?, onPick: (String) -> Unit) {
+    Row(
+        Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        p.variantList.forEach { v ->
+            val sel = selected == v.name
+            val shape = RoundedCornerShape(14.dp)
+            Column(
+                Modifier
+                    .width(140.dp)
+                    .clip(shape)
+                    .border(if (sel) 3.dp else 1.dp, if (sel) C.Accent else C.Border, shape)
+                    .background(C.Card)
+                    .clickable { onPick(v.name) }
+            ) {
+                ProductImage(v.imagePath ?: p.imagePath, Modifier.fillMaxWidth().aspectRatio(1f))
+                Text(
+                    v.name,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 15.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 6.dp)
+                )
+                Text(
+                    "Stock: ${v.stock}",
+                    color = if (v.stock <= 0) C.Price else C.Muted,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun QuantitySheet(p: Product, onDismiss: () -> Unit) {
+    val ctx = LocalContext.current
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var variant by remember { mutableStateOf<String?>(null) }
     var custom by remember { mutableIntStateOf(6) }
+    val picked = p.variantList.firstOrNull { it.name == variant }
 
     fun add(n: Int) {
+        if (p.variantList.isNotEmpty() && variant == null) {
+            toast(ctx, "Elegí una variante primero")
+            return
+        }
         CartState.add(p, variant, n)
         onDismiss()
     }
@@ -270,20 +325,26 @@ fun QuantitySheet(p: Product, onDismiss: () -> Unit) {
             Column {
                 Text(p.name, fontSize = 22.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    money(p.sale) + "   ·   Stock: " + p.stock,
+                    money(p.sale) + "   ·   Stock: " + (picked?.stock ?: p.stock),
                     color = C.Muted,
                     fontSize = 15.sp
                 )
             }
 
-            if (p.variants.isNotEmpty()) {
-                Text("Marca / tipo (opcional)", color = C.Muted, fontSize = 14.sp)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    p.variants.forEach { v ->
-                        ChoiceChip(v, variant == v) { variant = if (variant == v) null else v }
+            if (p.variantList.isNotEmpty()) {
+                Text("Elegí la variante (obligatorio)", color = C.Muted, fontSize = 14.sp)
+                if (p.variantList.any { it.imagePath != null }) {
+                    VariantGallery(p, variant) { variant = if (variant == it) null else it }
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        p.variantList.forEach { v ->
+                            ChoiceChip("${v.name} · ${v.stock}", variant == v.name) {
+                                variant = if (variant == v.name) null else v.name
+                            }
+                        }
                     }
                 }
             }
@@ -324,7 +385,8 @@ fun CartSheet(onDismiss: () -> Unit) {
             name = it.name,
             qty = it.qty,
             unitPrice = if (useCost) it.product.purchase else it.product.sale,
-            unitCost = it.product.purchase
+            unitCost = it.product.purchase,
+            variant = it.variant
         )
     }
 
