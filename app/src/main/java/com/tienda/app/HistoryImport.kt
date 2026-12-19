@@ -15,7 +15,8 @@ data class HistRow(
     val variant: String = ""
 )
 
-class HistParse(val rows: List<HistRow>, val badLines: Int, val sales: Int, val unmatched: Int)
+/** unmatched = productos fuera del catálogo y sin costo en el archivo; outside = fuera del catálogo (se cargan igual). */
+class HistParse(val rows: List<HistRow>, val badLines: Int, val sales: Int, val unmatched: Int, val outside: Int = 0)
 
 /**
  * Importa un historial de ventas desde un CSV (separado por coma o punto y coma).
@@ -126,9 +127,11 @@ object HistoryImport {
             if (rows.isEmpty()) return null
 
             val products = Store.i.products()
-            val unmatched = rows.map { normalize(it.product.trim()) }.distinct()
-                .count { n -> findProduct(products, n) == null }
-            return HistParse(rows, bad, groups(rows).size, unmatched)
+            val outsideNames = rows.map { normalize(it.product.trim()) }.distinct()
+                .filter { n -> findProduct(products, n) == null }.toSet()
+            val noCost = rows.filter { it.cost == null && normalize(it.product.trim()) in outsideNames }
+                .map { normalize(it.product.trim()) }.distinct().size
+            return HistParse(rows, bad, groups(rows).size, noCost, outsideNames.size)
         } catch (e: Exception) {
             return null
         }

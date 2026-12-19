@@ -233,7 +233,8 @@ fun MoreScreen() {
         Confirm(
             title = "Importar deudores",
             text = "Se agregan ${p.debts} deuda(s) pendientes (${p.rows.size} línea(s)). No cambia el stock." +
-                (if (p.unmatched > 0) "\n\n${p.unmatched} producto(s) no están en el catálogo: se cargan sin costo." else "") +
+                (if (p.outside > 0) "\n\n${p.outside} producto(s) no están en el catálogo actual: se cargan igual con su nombre, sin agregarse al catálogo." else "") +
+                (if (p.unmatched > 0) "\n${p.unmatched} de ellos no traen costo en el archivo: se cargan sin costo." else "") +
                 (if (p.badLines > 0) "\n\nSe ignoraron ${p.badLines} línea(s) con datos incompletos." else "") +
                 "\n\nSi ya importaste este mismo archivo antes, las deudas se van a duplicar.",
             confirmLabel = "Importar",
@@ -250,7 +251,8 @@ fun MoreScreen() {
         Confirm(
             title = "Importar historial",
             text = "Se agregan ${p.sales} venta(s) (${p.rows.size} línea(s)) al historial. No cambia el stock." +
-                (if (p.unmatched > 0) "\n\n${p.unmatched} producto(s) no están en el catálogo: se cargan sin costo, así que su ganancia saldrá igual al total." else "") +
+                (if (p.outside > 0) "\n\n${p.outside} producto(s) no están en el catálogo actual: se cargan igual con su nombre y el costo del archivo, sin agregarse al catálogo." else "") +
+                (if (p.unmatched > 0) "\n${p.unmatched} de ellos no traen costo en el archivo: su ganancia saldrá igual al total." else "") +
                 (if (p.badLines > 0) "\n\nSe ignoraron ${p.badLines} línea(s) con datos incompletos." else "") +
                 "\n\nSi ya importaste este mismo archivo antes, las ventas se van a duplicar.",
             confirmLabel = "Importar",

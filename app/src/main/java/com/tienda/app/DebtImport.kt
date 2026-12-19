@@ -13,7 +13,7 @@ data class DebtRow(
     val variant: String
 )
 
-class DebtParse(val rows: List<DebtRow>, val badLines: Int, val debts: Int, val unmatched: Int)
+class DebtParse(val rows: List<DebtRow>, val badLines: Int, val debts: Int, val unmatched: Int, val outside: Int = 0)
 
 /**
  * Importa deudas pendientes desde un CSV (separado por coma o punto y coma).
@@ -66,9 +66,11 @@ object DebtImport {
             if (rows.isEmpty()) return null
 
             val products = Store.i.products()
-            val unmatched = rows.map { normalize(it.product.trim()) }.distinct()
-                .count { n -> HistoryImport.findProduct(products, n) == null }
-            return DebtParse(rows, bad, rows.map { key(it.debtor, it.date) }.distinct().size, unmatched)
+            val outsideNames = rows.map { normalize(it.product.trim()) }.distinct()
+                .filter { n -> HistoryImport.findProduct(products, n) == null }.toSet()
+            val noCost = rows.filter { it.cost == null && normalize(it.product.trim()) in outsideNames }
+                .map { normalize(it.product.trim()) }.distinct().size
+            return DebtParse(rows, bad, rows.map { key(it.debtor, it.date) }.distinct().size, noCost, outsideNames.size)
         } catch (e: Exception) {
             return null
         }
