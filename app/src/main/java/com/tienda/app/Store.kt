@@ -442,6 +442,22 @@ class Store private constructor(private val appCtx: Context) :
         return n
     }
 
+    /** Borra todo el historial de ventas. NO toca el stock. Devuelve cuántas ventas había. */
+    fun deleteAllSales(): Int {
+        val db = writableDatabase
+        var n = 0
+        db.beginTransaction()
+        try {
+            db.rawQuery("SELECT COUNT(*) FROM sales", null).use { c -> if (c.moveToFirst()) n = c.getInt(0) }
+            db.delete("sale_items", null, null)
+            db.delete("sales", null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return n
+    }
+
     fun deleteSale(saleId: Long) {
         val db = writableDatabase
         val items = saleItems(saleId)

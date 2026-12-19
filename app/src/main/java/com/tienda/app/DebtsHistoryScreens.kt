@@ -214,6 +214,7 @@ fun HistoryScreen() {
     var range by rememberSaveable { mutableStateOf("hoy") }
     var open by rememberSaveable { mutableStateOf<Long?>(null) }
     var deleteFor by remember { mutableStateOf<Sale?>(null) }
+    var deleteAll by remember { mutableStateOf(false) }
 
     val months = remember(AppState.version) { Store.i.saleMonths() }
     val sales = remember(AppState.version, range) {
@@ -251,6 +252,14 @@ fun HistoryScreen() {
             ) {
                 months.forEach { ym ->
                     ChoiceChip(monthLabel(ym), range == "m:" + ym) { range = "m:" + ym; open = null }
+                }
+            }
+        }
+
+        if (months.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = { deleteAll = true }) {
+                    Text("Borrar historial", color = C.Price, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 }
             }
         }
@@ -330,6 +339,23 @@ fun HistoryScreen() {
                     }
                 }
             }
+        }
+    }
+
+    if (deleteAll) {
+        Confirm(
+            title = "Borrar todo el historial",
+            text = "Se borran TODAS las ventas del historial (${Store.i.sales(null).size} venta(s)), incluidas las que hiciste en la app. " +
+                "No se puede deshacer y el stock no cambia.\n\nConviene guardar antes una copia de seguridad (Más → Guardar copia).",
+            confirmLabel = "Borrar todo",
+            onNo = { deleteAll = false }
+        ) {
+            val n = Store.i.deleteAllSales()
+            deleteAll = false
+            open = null
+            range = "hoy"
+            AppState.bump()
+            toast(ctx, "$n venta(s) borradas")
         }
     }
 
