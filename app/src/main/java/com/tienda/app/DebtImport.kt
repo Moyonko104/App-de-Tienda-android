@@ -18,11 +18,11 @@ class DebtParse(val rows: List<DebtRow>, val badLines: Int, val debts: Int, val 
 /**
  * Importa deudas pendientes desde un CSV (separado por coma o punto y coma).
  * Columnas: deudor, fecha (opcional), producto, cantidad, precio, costo (opcional), variante (opcional).
- * Las filas con el mismo deudor y la misma fecha forman una sola deuda. Sin fecha se usa la de hoy.
+ * Todas las filas de un mismo deudor forman una sola deuda (con la fecha más antigua; sin fecha, la de hoy).
  */
 object DebtImport {
 
-    private fun key(debtor: String, date: String) = debtor.trim().lowercase() + "|" + date
+    private fun key(debtor: String) = debtor.trim().lowercase()
 
     fun read(ctx: Context, uri: Uri): DebtParse? {
         try {
@@ -70,7 +70,7 @@ object DebtImport {
                 .filter { n -> HistoryImport.findProduct(products, n) == null }.toSet()
             val noCost = rows.filter { it.cost == null && normalize(it.product.trim()) in outsideNames }
                 .map { normalize(it.product.trim()) }.distinct().size
-            return DebtParse(rows, bad, rows.map { key(it.debtor, it.date) }.distinct().size, noCost, outsideNames.size)
+            return DebtParse(rows, bad, rows.map { key(it.debtor) }.distinct().size, noCost, outsideNames.size)
         } catch (e: Exception) {
             return null
         }
@@ -79,10 +79,11 @@ object DebtImport {
     fun apply(rows: List<DebtRow>): Int {
         val products = Store.i.products()
         val groups = LinkedHashMap<String, MutableList<DebtRow>>()
-        rows.forEach { groups.getOrPut(key(it.debtor, it.date)) { ArrayList() }.add(it) }
+        rows.forEach { groups.getOrPut(key(it.debtor)) { ArrayList() }.add(it) }
         val debts = groups.values.map { g ->
             val first = g[0]
-            val datetime = if (first.date.isEmpty()) nowStr() else first.date + " 12:00:00"
+            val firstDate = g.map { it.date }.filter { it.isNotEmpty() }.minOrNull()
+            val datetime = if (firstDate == null) nowStr() else firstDate + " 12:00:00"
             val items = g.map { r ->
                 val p = HistoryImport.findProduct(products, r.product)
                 LineItem(
@@ -91,7 +92,8 @@ object DebtImport {
                     qty = r.qty,
                     unitPrice = r.price,
                     unitCost = r.cost ?: p?.purchase ?: 0L,
-                    variant = r.variant.ifBlank { null }
+                    variant = r.variant.ifBlank { null },
+                    date = if (r.date.isEmpty()) nowStr() else r.date + " 12:00:00"
                 )
             }
             Triple(first.debtor.trim(), datetime, items)

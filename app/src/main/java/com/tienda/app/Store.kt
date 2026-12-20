@@ -38,7 +38,8 @@ data class LineItem(
     val qty: Int,
     val unitPrice: Long,
     val unitCost: Long,
-    val variant: String? = null
+    val variant: String? = null,
+    val date: String? = null
 ) {
     val subtotal: Long get() = qty * unitPrice
 }
@@ -209,6 +210,7 @@ class Store private constructor(private val appCtx: Context) :
         addColumnIfMissing(db, "sales", "payment_method", "TEXT NOT NULL DEFAULT 'efectivo'")
         addColumnIfMissing(db, "sale_items", "variant", "TEXT")
         addColumnIfMissing(db, "debt_items", "variant", "TEXT")
+        addColumnIfMissing(db, "debt_items", "datetime", "TEXT")
         migrateVariants(db)
     }
 
@@ -488,6 +490,7 @@ class Store private constructor(private val appCtx: Context) :
             cv.put("unit_cost", li.unitCost)
             cv.put("subtotal", li.subtotal)
             cv.put("variant", li.variant)
+            if (table == "debt_items") cv.put("datetime", li.date ?: nowStr())
             db.insertOrThrow(table, null, cv)
             if (li.productId != null) {
                 db.execSQL(
@@ -635,7 +638,8 @@ class Store private constructor(private val appCtx: Context) :
             qty = l("quantity").toInt(),
             unitPrice = l("unit_price"),
             unitCost = l("unit_cost"),
-            variant = sn("variant")
+            variant = sn("variant"),
+            date = if (getColumnIndex("datetime") >= 0) sn("datetime") else null
         )
     }
 
@@ -690,19 +694,35 @@ class Store private constructor(private val appCtx: Context) :
         total = l("total"), paid = l("paid_amount"), status = s("status")
     )
 
+    /** Una persona = una sola deuda pendiente: si ya tiene una, se le suman los productos. */
+    private fun pendingDebtId(db: SQLiteDatabase, debtor: String): Long? {
+        var id: Long? = null
+        db.rawQuery(
+            "SELECT id FROM debts WHERE status != 'pagado' AND debtor_name = ? COLLATE NOCASE ORDER BY id LIMIT 1",
+            arrayOf(debtor.trim())
+        ).use { c -> if (c.moveToFirst()) id = c.getLong(0) }
+        return id
+    }
+
     fun addDebt(debtor: String, items: List<LineItem>): Long {
         val db = writableDatabase
         val total = items.sumOf { it.subtotal }
         var id = -1L
         db.beginTransaction()
         try {
-            val cv = ContentValues()
-            cv.put("datetime", nowStr())
-            cv.put("debtor_name", debtor)
-            cv.put("total", total)
-            cv.put("paid_amount", 0)
-            cv.put("status", "pendiente")
-            id = db.insertOrThrow("debts", null, cv)
+            val existing = pendingDebtId(db, debtor)
+            if (existing != null) {
+                id = existing
+                db.execSQL("UPDATE debts SET total = total + ? WHERE id = ?", arrayOf<Any?>(total, id))
+            } else {
+                val cv = ContentValues()
+                cv.put("datetime", nowStr())
+                cv.put("debtor_name", debtor)
+                cv.put("total", total)
+                cv.put("paid_amount", 0)
+                cv.put("status", "pendiente")
+                id = db.insertOrThrow("debts", null, cv)
+            }
             insertItems(db, "debt_items", "debt_id", id, items)
             db.setTransactionSuccessful()
         } finally {
@@ -718,13 +738,20 @@ class Store private constructor(private val appCtx: Context) :
         db.beginTransaction()
         try {
             for ((debtor, datetime, items) in debts) {
-                val cv = ContentValues()
-                cv.put("datetime", datetime)
-                cv.put("debtor_name", debtor)
-                cv.put("total", items.sumOf { it.subtotal })
-                cv.put("paid_amount", 0)
-                cv.put("status", "pendiente")
-                val id = db.insertOrThrow("debts", null, cv)
+                val existing = pendingDebtId(db, debtor)
+                val id: Long
+                if (existing != null) {
+                    id = existing
+                    db.execSQL("UPDATE debts SET total = total + ? WHERE id = ?", arrayOf<Any?>(items.sumOf { it.subtotal }, id))
+                } else {
+                    val cv = ContentValues()
+                    cv.put("datetime", datetime)
+                    cv.put("debtor_name", debtor)
+                    cv.put("total", items.sumOf { it.subtotal })
+                    cv.put("paid_amount", 0)
+                    cv.put("status", "pendiente")
+                    id = db.insertOrThrow("debts", null, cv)
+                }
                 for (li in items) {
                     val ic = ContentValues()
                     ic.put("debt_id", id)
@@ -735,6 +762,7 @@ class Store private constructor(private val appCtx: Context) :
                     ic.put("unit_cost", li.unitCost)
                     ic.put("subtotal", li.subtotal)
                     ic.put("variant", li.variant)
+                    ic.put("datetime", li.date ?: datetime)
                     db.insertOrThrow("debt_items", null, ic)
                 }
                 n++
@@ -764,32 +792,40 @@ class Store private constructor(private val appCtx: Context) :
         )
     }
 
+    /** Pasa la deuda al historial: una venta por cada día de compra, con la fecha en que se compró. */
     fun moveDebtToSales(debtId: Long) {
         val db = writableDatabase
         val debt = query("SELECT * FROM debts WHERE id=?", arrayOf(debtId.toString())) { it.toDebt() }
             .firstOrNull() ?: return
         val items = debtItems(debtId)
-        val profit = items.sumOf { it.qty * (it.unitPrice - it.unitCost) }
+        val groups = LinkedHashMap<String, MutableList<LineItem>>()
+        for (li in items) {
+            val dt = li.date ?: debt.datetime
+            groups.getOrPut(dt.take(10)) { ArrayList() }.add(li)
+        }
         db.beginTransaction()
         try {
-            val cv = ContentValues()
-            cv.put("datetime", debt.datetime)
-            cv.put("total", debt.total)
-            cv.put("profit", profit)
-            cv.put("source", "deudor")
-            cv.put("payment_method", "efectivo")
-            val saleId = db.insertOrThrow("sales", null, cv)
-            for (li in items) {
-                val ic = ContentValues()
-                ic.put("sale_id", saleId)
-                ic.put("product_id", li.productId)
-                ic.put("product_name", li.name)
-                ic.put("quantity", li.qty)
-                ic.put("unit_price", li.unitPrice)
-                ic.put("unit_cost", li.unitCost)
-                ic.put("subtotal", li.subtotal)
-                ic.put("variant", li.variant)
-                db.insertOrThrow("sale_items", null, ic)
+            for ((day, list) in groups) {
+                val dt = list.mapNotNull { it.date }.minOrNull() ?: debt.datetime
+                val cv = ContentValues()
+                cv.put("datetime", dt)
+                cv.put("total", list.sumOf { it.subtotal })
+                cv.put("profit", list.sumOf { it.qty * (it.unitPrice - it.unitCost) })
+                cv.put("source", "deudor")
+                cv.put("payment_method", "efectivo")
+                val saleId = db.insertOrThrow("sales", null, cv)
+                for (li in list) {
+                    val ic = ContentValues()
+                    ic.put("sale_id", saleId)
+                    ic.put("product_id", li.productId)
+                    ic.put("product_name", li.name)
+                    ic.put("quantity", li.qty)
+                    ic.put("unit_price", li.unitPrice)
+                    ic.put("unit_cost", li.unitCost)
+                    ic.put("subtotal", li.subtotal)
+                    ic.put("variant", li.variant)
+                    db.insertOrThrow("sale_items", null, ic)
+                }
             }
             db.execSQL(
                 "UPDATE debts SET status='pagado', paid_amount=total WHERE id=?",

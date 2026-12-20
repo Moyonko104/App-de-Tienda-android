@@ -128,7 +128,8 @@ fun DebtsScreen() {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 lines.forEach { li ->
                                     Row {
-                                        Text("${li.qty} × ${li.name}", modifier = Modifier.weight(1f), fontSize = 15.sp)
+                                        val dd = li.date?.takeIf { it.length >= 10 }?.let { it.substring(8, 10) + "/" + it.substring(5, 7) + " · " } ?: ""
+                                        Text(dd + "${li.qty} × ${li.name}", modifier = Modifier.weight(1f), fontSize = 15.sp)
                                         Text(money(li.subtotal), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
