@@ -43,6 +43,25 @@ data class LineItem(
     val subtotal: Long get() = qty * unitPrice
 }
 
+data class Expense(val id: Long, val date: String, val category: String, val description: String, val amount: Long)
+
+data class Round(val id: Long, val start: String, val end: String, val status: String, val sold: Long, val spent: Long)
+
+/** type: "resultado" (vendido − gastos ≥ monto), "vendido" (vendido ≥ monto), "gastos" (gastos ≤ monto). */
+data class Goal(val type: String, val amount: Long)
+
+fun goalMet(g: Goal, sold: Long, spent: Long): Boolean = when (g.type) {
+    "vendido" -> sold >= g.amount
+    "gastos" -> spent <= g.amount
+    else -> sold - spent >= g.amount
+}
+
+fun goalText(g: Goal): String = when (g.type) {
+    "vendido" -> "Vender al menos " + money(g.amount)
+    "gastos" -> "Gastar como máximo " + money(g.amount)
+    else -> if (g.amount == 0L) "No terminar en rojo (resultado ≥ \$0)" else "Resultado de al menos " + money(g.amount)
+}
+
 data class Sale(
     val id: Long,
     val datetime: String,
@@ -129,6 +148,30 @@ class Store private constructor(private val appCtx: Context) :
                 unit_cost INTEGER NOT NULL DEFAULT 0,
                 subtotal INTEGER NOT NULL,
                 FOREIGN KEY (sale_id) REFERENCES sales (id) ON DELETE CASCADE)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS expenses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT NOT NULL,
+                category TEXT NOT NULL DEFAULT 'Otros',
+                description TEXT NOT NULL DEFAULT '',
+                amount INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS rounds (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                start_date TEXT NOT NULL,
+                end_date TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'activa',
+                sold INTEGER NOT NULL DEFAULT 0,
+                spent INTEGER NOT NULL DEFAULT 0)"""
+        )
+        db.execSQL(
+            """CREATE TABLE IF NOT EXISTS round_goals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                round_id INTEGER NOT NULL,
+                type TEXT NOT NULL,
+                amount INTEGER NOT NULL DEFAULT 0)"""
         )
         db.execSQL(
             """CREATE TABLE IF NOT EXISTS debts (
@@ -222,6 +265,84 @@ class Store private constructor(private val appCtx: Context) :
         cv.put("key", key)
         cv.put("value", value)
         writableDatabase.insertWithOnConflict("config", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    // ---------------- GASTOS Y RONDAS ----------------
+
+    fun addExpense(date: String, category: String, description: String, amount: Long) {
+        val cv = ContentValues()
+        cv.put("date", date)
+        cv.put("category", category)
+        cv.put("description", description)
+        cv.put("amount", amount)
+        writableDatabase.insert("expenses", null, cv)
+    }
+
+    fun deleteExpense(id: Long) {
+        writableDatabase.delete("expenses", "id=?", arrayOf(id.toString()))
+    }
+
+    fun expensesBetween(from: String, to: String): List<Expense> =
+        query(
+            "SELECT * FROM expenses WHERE date BETWEEN ? AND ? ORDER BY date DESC, id DESC",
+            arrayOf(from, to)
+        ) { Expense(it.l("id"), it.s("date"), it.s("category"), it.s("description"), it.l("amount")) }
+
+    fun spentBetween(from: String, to: String): Long =
+        query("SELECT COALESCE(SUM(amount),0) AS t FROM expenses WHERE date BETWEEN ? AND ?", arrayOf(from, to)) { it.l("t") }
+            .firstOrNull() ?: 0L
+
+    fun soldBetween(from: String, to: String): Long =
+        query(
+            "SELECT COALESCE(SUM(total),0) AS t FROM sales WHERE source <> 'autoconsumo' AND substr(datetime,1,10) BETWEEN ? AND ?",
+            arrayOf(from, to)
+        ) { it.l("t") }.firstOrNull() ?: 0L
+
+    private fun Cursor.toRound() = Round(l("id"), s("start_date"), s("end_date"), s("status"), l("sold"), l("spent"))
+
+    fun activeRound(): Round? =
+        query("SELECT * FROM rounds WHERE status='activa' ORDER BY id DESC LIMIT 1") { it.toRound() }.firstOrNull()
+
+    fun closedRounds(): List<Round> =
+        query("SELECT * FROM rounds WHERE status<>'activa' ORDER BY start_date DESC, id DESC") { it.toRound() }
+
+    fun goalsOf(roundId: Long): List<Goal> =
+        query("SELECT * FROM round_goals WHERE round_id=? ORDER BY id", arrayOf(roundId.toString())) {
+            Goal(it.s("type"), it.l("amount"))
+        }
+
+    fun startRound(start: String, end: String, goals: List<Goal>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val cv = ContentValues()
+            cv.put("start_date", start)
+            cv.put("end_date", end)
+            cv.put("status", "activa")
+            val id = db.insert("rounds", null, cv)
+            for (g in goals) {
+                val gv = ContentValues()
+                gv.put("round_id", id)
+                gv.put("type", g.type)
+                gv.put("amount", g.amount)
+                db.insert("round_goals", null, gv)
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Cierra la ronda: guarda vendido/gastado y marca cumplida o fallida. */
+    fun closeRound(r: Round) {
+        val sold = soldBetween(r.start, r.end)
+        val spent = spentBetween(r.start, r.end)
+        val ok = goalsOf(r.id).all { goalMet(it, sold, spent) }
+        val cv = ContentValues()
+        cv.put("status", if (ok) "cumplida" else "fallida")
+        cv.put("sold", sold)
+        cv.put("spent", spent)
+        writableDatabase.update("rounds", cv, "id=?", arrayOf(r.id.toString()))
     }
 
     // ---------------- PRODUCTOS ----------------

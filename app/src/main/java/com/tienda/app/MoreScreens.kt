@@ -129,6 +129,7 @@ fun MoreScreen() {
     when (sub) {
         "precios" -> SubScreen("Calculadora de precios", { sub = null }) { PricesScreen() }
         "graficos" -> SubScreen("Gráficos", { sub = null }) { ChartsScreen() }
+        "gastos" -> SubScreen("Gastos y ronda mensual", { sub = null }) { ExpensesScreen() }
         else -> Column(
             Modifier
                 .fillMaxSize()
@@ -137,6 +138,7 @@ fun MoreScreen() {
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             MenuCard("Calculadora de precios", "Porcentaje de ganancia y precio sugerido") { sub = "precios" }
+            MenuCard("Gastos y ronda mensual", "Anotá gastos y mirá si el mes termina en verde") { sub = "gastos" }
             MenuCard("Gráficos", "Cómo vienen las ventas, ganancias y unidades") { sub = "graficos" }
             MenuCard("Importar historial (CSV)", "Cargar ventas anotadas en papel o en una planilla") {
                 histImporter.launch(arrayOf("*/*"))

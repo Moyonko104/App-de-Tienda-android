@@ -60,7 +60,7 @@ object Transfer {
             if (catalogOnly) {
                 val db = SQLiteDatabase.openDatabase(tmpDb.path, null, SQLiteDatabase.OPEN_READWRITE)
                 try {
-                    for (t in listOf("sale_items", "sales", "debt_items", "debts", "config")) {
+                    for (t in listOf("sale_items", "sales", "debt_items", "debts", "config", "expenses", "rounds", "round_goals")) {
                         db.execSQL("DELETE FROM $t")
                     }
                     db.execSQL("VACUUM")
