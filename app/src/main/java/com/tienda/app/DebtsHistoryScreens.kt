@@ -56,6 +56,7 @@ fun DebtsScreen() {
     var expanded by rememberSaveable { mutableStateOf<Long?>(null) }
     var payFor by remember { mutableStateOf<Debt?>(null) }
     var markFor by remember { mutableStateOf<Debt?>(null) }
+    var deleteAllDebts by remember { mutableStateOf(false) }
 
     if (debts.isEmpty()) {
         EmptyState("No hay deudas pendientes.\nPara anotar una, en \"Vender\" elegí \"Fiado\" antes de hacer el recibo.")
@@ -81,6 +82,13 @@ fun DebtsScreen() {
                             fontWeight = FontWeight.Bold
                         )
                         Text("${debts.size} deuda(s) pendiente(s)", color = Color(0xFFBFE3D8), fontSize = 13.sp)
+                    }
+                }
+            }
+            item {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { deleteAllDebts = true }) {
+                        Text("Borrar deudores", color = C.Price, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     }
                 }
             }
@@ -136,6 +144,22 @@ fun DebtsScreen() {
                     }
                 }
             }
+        }
+    }
+
+    if (deleteAllDebts) {
+        Confirm(
+            title = "Borrar todos los deudores",
+            text = "Se borran TODAS las deudas pendientes (${debts.size} deuda(s)), con sus productos y pagos parciales. " +
+                "No se puede deshacer y el stock no cambia.\n\nConviene guardar antes una copia de seguridad (Más → Guardar copia).",
+            confirmLabel = "Borrar todo",
+            onNo = { deleteAllDebts = false }
+        ) {
+            val n = Store.i.deleteAllDebts()
+            deleteAllDebts = false
+            expanded = null
+            AppState.bump()
+            toast(ctx, "$n deuda(s) borradas")
         }
     }
 

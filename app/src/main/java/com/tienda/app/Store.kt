@@ -579,6 +579,22 @@ class Store private constructor(private val appCtx: Context) :
         return n
     }
 
+    /** Borra todas las deudas pendientes (con sus productos). NO toca stock ni ventas. Devuelve cuántas había. */
+    fun deleteAllDebts(): Int {
+        val db = writableDatabase
+        var n = 0
+        db.beginTransaction()
+        try {
+            db.rawQuery("SELECT COUNT(*) FROM debts WHERE status != 'pagado'", null).use { c -> if (c.moveToFirst()) n = c.getInt(0) }
+            db.execSQL("DELETE FROM debt_items WHERE debt_id IN (SELECT id FROM debts WHERE status != 'pagado')")
+            db.execSQL("DELETE FROM debts WHERE status != 'pagado'")
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return n
+    }
+
     fun deleteSale(saleId: Long) {
         val db = writableDatabase
         val items = saleItems(saleId)
