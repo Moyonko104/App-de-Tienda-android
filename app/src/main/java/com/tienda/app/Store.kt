@@ -740,9 +740,35 @@ class Store private constructor(private val appCtx: Context) :
             for ((debtor, datetime, items) in debts) {
                 val existing = pendingDebtId(db, debtor)
                 val id: Long
+                var toAdd = items
                 if (existing != null) {
                     id = existing
-                    db.execSQL("UPDATE debts SET total = total + ? WHERE id = ?", arrayOf<Any?>(items.sumOf { it.subtotal }, id))
+                    // Si la persona ya tiene esas mismas compras (re-importación), no se duplican:
+                    // solo se les completa la fecha. Se descuentan una a una para respetar repetidas reales.
+                    val pool = ArrayList<LineItem>(items)
+                    val extra = ArrayList<LineItem>()
+                    val have = ArrayList<Triple<Long, LineItem, Boolean>>()
+                    db.rawQuery("SELECT * FROM debt_items WHERE debt_id=?", arrayOf(id.toString())).use { c ->
+                        while (c.moveToNext()) {
+                            have.add(Triple(c.l("id"), c.toLine(), c.sn("datetime") != null))
+                        }
+                    }
+                    val used = HashSet<Long>()
+                    for (li in pool) {
+                        val m = have.firstOrNull { (hid, h, _) ->
+                            hid !in used && h.name == li.name && h.qty == li.qty && h.unitPrice == li.unitPrice &&
+                                (h.variant ?: "") == (li.variant ?: "") &&
+                                (h.date == null || h.date.take(10) == (li.date ?: "").take(10))
+                        }
+                        if (m != null) {
+                            used.add(m.first)
+                            if (!m.third) {
+                                db.execSQL("UPDATE debt_items SET datetime=? WHERE id=?", arrayOf<Any?>(li.date ?: datetime, m.first))
+                            }
+                        } else extra.add(li)
+                    }
+                    toAdd = extra
+                    db.execSQL("UPDATE debts SET total = total + ? WHERE id = ?", arrayOf<Any?>(toAdd.sumOf { it.subtotal }, id))
                 } else {
                     val cv = ContentValues()
                     cv.put("datetime", datetime)
@@ -752,7 +778,7 @@ class Store private constructor(private val appCtx: Context) :
                     cv.put("status", "pendiente")
                     id = db.insertOrThrow("debts", null, cv)
                 }
-                for (li in items) {
+                for (li in toAdd) {
                     val ic = ContentValues()
                     ic.put("debt_id", id)
                     ic.put("product_id", li.productId)
@@ -912,15 +938,6 @@ class Store private constructor(private val appCtx: Context) :
 
         fun init(ctx: Context) {
             val app = ctx.applicationContext
-            val f = app.getDatabasePath(DB_NAME)
-            if (!f.exists()) {
-                try {
-                    f.parentFile?.mkdirs()
-                    app.assets.open(DB_NAME).use { inp -> f.outputStream().use { inp.copyTo(it) } }
-                } catch (e: Exception) {
-                    // sin datos iniciales: se crea una base vacía
-                }
-            }
             i = Store(app)
         }
 
